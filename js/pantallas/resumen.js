@@ -11,6 +11,7 @@ import {
   pesos, pesosCorto, hoy, mesDe, nombreMes, nombreMesCorto, sumarMeses, escapar,
 } from '../util.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
+import { TIPOS_CUENTA, gastoPorCuenta } from '../cuentas.js';
 
 // 'mes' o 'anio'
 let vista = 'mes';
@@ -177,7 +178,41 @@ function tarjetaEnQueGastaste(r) {
     </section>`;
 }
 
-const NOMBRE_ESTADO ={ pagado: 'Pagado', pendiente: 'Pendiente', atrasado: 'Atrasado' };
+// Gastos del mes según con qué se pagaron: crédito, débito, efectivo… y cada cuenta.
+function tarjetaPorCuenta(datos, mes) {
+  if (!datos.cuentas.length) return '';
+  const g = gastoPorCuenta(datos, mes);
+  if (!g.total) return '';
+  const tipos = [
+    ['credito', TIPOS_CUENTA.credito.nombre], ['debito', TIPOS_CUENTA.debito.nombre],
+    ['efectivo', TIPOS_CUENTA.efectivo.nombre], ['ahorro', TIPOS_CUENTA.ahorro.nombre], ['sinCuenta', 'Sin cuenta'],
+  ].filter(([id]) => id === 'credito' || id === 'debito' || g.porTipo[id] > 0);
+  const mayor = g.cuentas[0]?.monto || 1;
+  return `
+    <section class="tarjeta">
+      <h2>¿Con qué pagaste?</h2>
+      <p class="nota sin-margen">Gastos de ${nombreMes(mes)} según la cuenta o tarjeta.</p>
+      <div class="mini-cifras por-tipo">
+        ${tipos.map(([id, nombre]) => `
+          <div><span class="suave">${nombre}</span><strong>${pesos(g.porTipo[id])}</strong>
+            <small>${Math.round((g.porTipo[id] / g.total) * 100)}% del gasto</small></div>`).join('')}
+      </div>
+      ${g.cuentas.length ? `
+        <ul class="lista grafico-asignaciones">
+          ${g.cuentas.map((c) => `
+            <li role="img" aria-label="${escapar(c.nombre)}: ${pesos(c.monto)}">
+              <div class="fila">
+                <span><strong>${escapar(c.nombre)}</strong> <small class="suave">${TIPOS_CUENTA[c.tipo].nombre}${c.banco ? ` · ${escapar(c.banco)}` : ''}</small></span>
+                <span><strong>${pesos(c.monto)}</strong></span>
+              </div>
+              <div class="barra-asignacion"><span style="width:${Math.max(2, Math.round((c.monto / mayor) * 100))}%"></span></div>
+            </li>`).join('')}
+        </ul>` : ''}
+      ${g.porTipo.sinCuenta ? `<p class="nota">${pesos(g.porTipo.sinCuenta)} son gastos sin cuenta asignada (puedes asignarla editándolos en Movimientos).</p>` : ''}
+    </section>`;
+}
+
+const NOMBRE_ESTADO = { pagado: 'Pagado', pendiente: 'Pendiente', atrasado: 'Atrasado' };
 
 function tarjetaFijos(r) {
   if (!r.fijos.length) return '';
@@ -236,7 +271,8 @@ function dibujarMes() {
       ${tarjetaPlanVsReal(r)}
       ${tarjetaCategorias(r)}
       ${tarjetaFijos(r)}
-      ${tarjetaEnQueGastaste(r)}`}`;
+      ${tarjetaEnQueGastaste(r)}
+      ${tarjetaPorCuenta(datos, estado.mes)}`}`;
 }
 
 // ---------- Vista del año ----------

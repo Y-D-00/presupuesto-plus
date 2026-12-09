@@ -12,6 +12,9 @@ import {
 import { limpiarMovimiento, movimientosDelMes } from './movimientos.js';
 import { crearRespaldo, leerRespaldo, movimientosACSV } from './respaldo.js';
 import {
+  limpiarCuenta, agregarCuenta, actualizarCuenta, quitarCuenta, nombreCuenta, ultimaCuentaUsada, gastoPorCuenta,
+} from './cuentas.js';
+import {
   mesesEntre, diasQueQuedan, totalesDelMes, categoriasDelMes, puedoGastar, estadoFijos,
   ahorroConfirmado, resumenDelMes, vistaAnual, sumaPorcentajes, progresoObjetivos, gastoPorAsignacion, planVsReal,
 } from './calculos.js';
@@ -415,7 +418,85 @@ prueba('Datos de una versión futura no se cargan (para no dañarlos)', () => {
 prueba('CSV con punto y coma, comillas escapadas y tildes', () => {
   const d = ejemplo();
   d.movimientos = [mov('gasto', '2026-12-02', 5000, { categoriaId: 'super', detalle: 'Pan; "light"' })];
-  igual(movimientosACSV(d), '﻿Fecha;Tipo;Categoría;Detalle;Monto\r\n2026-12-02;Gasto;Supermercado;"Pan; ""light""";5000\r\n');
+  igual(movimientosACSV(d), '﻿Fecha;Tipo;Categoría;Detalle;Monto;Cuenta;Tipo de cuenta;Banco\r\n2026-12-02;Gasto;Supermercado;"Pan; ""light""";5000;;;\r\n');
+});
+
+grupo('Cuentas y tarjetas');
+function conCuentas() {
+  const d = ejemplo();
+  d.cuentas = [
+    { id: 'cte', nombre: 'Cuenta corriente', tipo: 'debito', banco: 'Banco Uno', ultimos4: '', archivada: false },
+    { id: 'visa', nombre: 'Visa', tipo: 'credito', banco: 'Banco Uno', ultimos4: '1234', diaCorte: 20, diaPago: 5, archivada: false },
+    { id: 'billetera', nombre: 'Billetera', tipo: 'efectivo', banco: '', ultimos4: '', archivada: false },
+  ];
+  d.movimientos.find((m) => m.fecha === '2026-12-02').cuentaId = 'visa';     // super 50.000
+  d.movimientos.find((m) => m.fecha === '2026-12-03').cuentaId = 'cte';      // salidas 130.000
+  d.movimientos.push(mov('gasto', '2026-12-04', 8000, { categoriaId: 'transporte', cuentaId: 'billetera' }));
+  d.movimientos.push(mov('gasto', '2026-12-05', 20000, { categoriaId: 'super', cuentaId: 'visa' }));
+  d.movimientos.find((m) => m.fecha === '2026-12-01').cuentaId = 'cte';      // sueldo
+  return d;
+}
+prueba('Revisar los datos de una cuenta', () => {
+  igual(limpiarCuenta({ nombre: ' Visa ', tipo: 'credito', banco: 'Banco Uno', ultimos4: '1234', diaCorte: '20', diaPago: '5' }),
+    { nombre: 'Visa', tipo: 'credito', banco: 'Banco Uno', ultimos4: '1234', diaCorte: 20, diaPago: 5 });
+  lanzaError(() => limpiarCuenta({ nombre: '', tipo: 'debito' }), 'nombre');
+  lanzaError(() => limpiarCuenta({ nombre: 'X', tipo: 'otra' }), 'tipo');
+  lanzaError(() => limpiarCuenta({ nombre: 'X', tipo: 'debito', ultimos4: '12' }), '4 números');
+  lanzaError(() => limpiarCuenta({ nombre: 'X', tipo: 'credito', diaCorte: 40, diaPago: 5 }), 'corte');
+  lanzaError(() => limpiarCuenta({ nombre: 'X', tipo: 'credito', diaCorte: 20 }), 'pago');
+  // El efectivo no tiene banco ni dígitos
+  igual(limpiarCuenta({ nombre: 'Billetera', tipo: 'efectivo', banco: 'B', ultimos4: '9999' }),
+    { nombre: 'Billetera', tipo: 'efectivo', banco: '', ultimos4: '' });
+});
+prueba('Dos tarjetas del mismo nombre se distinguen por sus últimos 4 dígitos', () => {
+  const d = conCuentas();
+  lanzaError(() => agregarCuenta(d, { nombre: 'visa', tipo: 'credito', ultimos4: '1234', diaCorte: 1, diaPago: 10 }), 'Ya tienes');
+  const otra = agregarCuenta(d, { nombre: 'Visa', tipo: 'credito', ultimos4: '9876', diaCorte: 1, diaPago: 10 });
+  igual([nombreCuenta(otra), d.cuentas.length], ['Visa ····9876', 4]);
+});
+prueba('Cambiar una tarjeta de crédito a débito borra sus días de corte y pago', () => {
+  const d = conCuentas();
+  actualizarCuenta(d, 'visa', { nombre: 'Visa débito', tipo: 'debito', banco: 'Banco Uno', ultimos4: '1234' });
+  const c = d.cuentas.find((x) => x.id === 'visa');
+  igual([c.tipo, c.nombre, 'diaCorte' in c, 'diaPago' in c], ['debito', 'Visa débito', false, false]);
+});
+prueba('Quitar una cuenta con movimientos la archiva; sin movimientos la elimina', () => {
+  const d = conCuentas();
+  d.cuentas.push({ id: 'nueva', nombre: 'Nueva', tipo: 'ahorro', banco: '', ultimos4: '', archivada: false });
+  igual(quitarCuenta(d, 'visa'), 'archivada');
+  igual(d.cuentas.find((c) => c.id === 'visa').archivada, true);
+  igual(quitarCuenta(d, 'nueva'), 'eliminada');
+  igual(d.cuentas.map((c) => c.id), ['cte', 'visa', 'billetera']);
+});
+prueba('Se propone la última cuenta usada (activa) para cada tipo de movimiento', () => {
+  const d = conCuentas();
+  igual(ultimaCuentaUsada(d, 'gasto'), 'visa');     // el gasto creado más recientemente
+  igual(ultimaCuentaUsada(d, 'ingreso'), 'cte');
+  d.cuentas.find((c) => c.id === 'visa').archivada = true;
+  igual(ultimaCuentaUsada(d, 'gasto'), 'billetera');
+  igual(ultimaCuentaUsada(ejemplo(), 'gasto'), '');  // sin cuentas: nada
+  const sinUso = conCuentas();
+  sinUso.movimientos.forEach((m) => { delete m.cuentaId; });
+  igual(ultimaCuentaUsada(sinUso, 'gasto'), '');  // hay cuentas pero nunca se usaron: nada
+});
+prueba('Gastos del mes por tipo de cuenta y por cuenta', () => {
+  const g = gastoPorCuenta(conCuentas(), '2026-12');
+  // Diciembre: super 50.000 (Visa), salidas 130.000 (cte), transporte 8.000 (billetera), super 20.000 (Visa)
+  igual(g.total, 208000);
+  igual(g.porTipo, { debito: 130000, credito: 70000, efectivo: 8000, ahorro: 0, sinCuenta: 0 });
+  igual(g.cuentas.map((c) => [c.nombre, c.monto]), [['Cuenta corriente', 130000], ['Visa ····1234', 70000], ['Billetera', 8000]]);
+  igual(gastoPorCuenta(conCuentas(), '2026-11').porTipo.sinCuenta, 550000);
+});
+prueba('El movimiento guarda su cuenta y el CSV la muestra', () => {
+  igual(limpiarMovimiento({ tipo: 'gasto', fecha: HOY, monto: 5, categoriaId: 'super', cuentaId: 'visa' }).cuentaId, 'visa');
+  igual('cuentaId' in limpiarMovimiento({ tipo: 'gasto', fecha: HOY, monto: 5, categoriaId: 'super' }), false);
+  const d = conCuentas();
+  d.movimientos = [mov('gasto', '2026-12-02', 5000, { categoriaId: 'super', cuentaId: 'visa' })];
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-02;Gasto;Supermercado;;5000;Visa ····1234;Crédito;Banco Uno');
+});
+prueba('Datos sin cuentas (versión anterior) quedan con la lista vacía', () => {
+  const { cuentas, ...antiguos } = datosVacios();
+  igual(adaptar(antiguos).cuentas, []);
 });
 
 // ---------- Mostrar resultados ----------

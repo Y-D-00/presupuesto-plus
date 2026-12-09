@@ -14,8 +14,12 @@ import {
 } from '../ui.js';
 import { pesos, nombreMes, leerMonto, escapar, hoy, mesDe } from '../util.js';
 import { TEMAS, aplicarTema, temaValido } from '../tema.js';
+import {
+  TIPOS_CUENTA, ORDEN_TIPOS, nombreCuenta, agregarCuenta, actualizarCuenta, quitarCuenta,
+  reactivarCuenta, movimientosDeCuenta,
+} from '../cuentas.js';
 
-export const VERSION_APP = '1.1.1';
+export const VERSION_APP = '1.2';
 
 const SECCIONES = {
   ingresos: {
@@ -36,6 +40,47 @@ const SECCIONES = {
 };
 
 // ---------- Dibujo ----------
+
+function detalleCuenta(c) {
+  return [
+    TIPOS_CUENTA[c.tipo].nombre,
+    c.banco ? escapar(c.banco) : '',
+    c.tipo === 'credito' ? `Corte día ${c.diaCorte} · Pago día ${c.diaPago}` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+function filaCuenta(c) {
+  return `
+    <li>
+      <button type="button" class="fila-boton" data-accion="editar-cuenta" data-id="${c.id}">
+        <span>
+          <strong>${escapar(nombreCuenta(c))}</strong>
+          <small>${detalleCuenta(c)}</small>
+        </span>
+      </button>
+    </li>`;
+}
+
+function seccionCuentas(datos) {
+  const orden = (a, b) => ORDEN_TIPOS.indexOf(a.tipo) - ORDEN_TIPOS.indexOf(b.tipo)
+    || a.nombre.localeCompare(b.nombre, 'es');
+  const activas = datos.cuentas.filter((c) => !c.archivada).sort(orden);
+  const archivadas = datos.cuentas.filter((c) => c.archivada).sort(orden);
+  return `
+    <section class="tarjeta">
+      <h2>Cuentas y tarjetas</h2>
+      <p class="nota sin-margen">Valen para todos los meses. Al registrar un gasto o ingreso eliges con cuál fue.</p>
+      ${activas.length
+        ? `<ul class="lista">${activas.map(filaCuenta).join('')}</ul>`
+        : '<p class="suave">Aún no agregas cuentas. Agrega tus tarjetas de débito y crédito, tu efectivo y tus ahorros.</p>'}
+      ${archivadas.length ? `
+        <details class="archivadas">
+          <summary>Archivadas (${archivadas.length})</summary>
+          <ul class="lista">${archivadas.map(filaCuenta).join('')}</ul>
+        </details>` : ''}
+      <button type="button" class="boton chico secundario" data-accion="agregar-cuenta">+ Agregar cuenta o tarjeta</button>
+    </section>`;
+}
 
 function seccion(tipo, items) {
   const s = SECCIONES[tipo];
@@ -91,6 +136,8 @@ export function dibujarAjustes() {
         ${datos.mesInicio ? '<button type="button" class="boton chico secundario" data-accion="mes-inicio">Cambiar</button>' : ''}
       </div>
     </section>
+
+    ${seccionCuentas(datos)}
 
     <section class="tarjeta">
       <h2>Apariencia</h2>
@@ -265,6 +312,122 @@ function hojaMesInicio() {
   });
 }
 
+// ---------- Cuentas y tarjetas ----------
+
+function formularioCuenta(c = {}) {
+  const tipo = c.tipo || 'debito';
+  const bancos = [...new Set(obtener().cuentas.map((x) => x.banco).filter(Boolean))].sort();
+  return `
+    ${campoTexto('nombre', 'Nombre', c.nombre || '', 'placeholder="Ej: Visa, Cuenta RUT, Billetera"')}
+    <div class="campo">
+      <label>Tipo</label>
+      <div class="grupo-chips" role="radiogroup" aria-label="Tipo de cuenta">
+        ${ORDEN_TIPOS.map((t) => `
+          <label class="chip gris">
+            <input type="radio" name="tipoCuenta" value="${t}" ${t === tipo ? 'checked' : ''}>
+            <span>${TIPOS_CUENTA[t].nombre}</span>
+          </label>`).join('')}
+      </div>
+    </div>
+    <div class="solo-banco" ${tipo === 'efectivo' ? 'hidden' : ''}>
+      ${campoTexto('banco', 'Banco <span class="suave">(opcional)</span>', c.banco || '', 'list="lista-bancos" placeholder="Ej: Banco Estado"')}
+      <datalist id="lista-bancos">${bancos.map((b) => `<option value="${escapar(b)}">`).join('')}</datalist>
+      ${campoTexto('ultimos4', 'Últimos 4 dígitos <span class="suave">(opcional)</span>', c.ultimos4 || '',
+        'inputmode="numeric" maxlength="4" placeholder="Ej: 1234"')}
+      <p class="suave chica">Sirven para distinguir dos tarjetas del mismo banco. Nunca escribas el número completo.</p>
+    </div>
+    <div class="solo-credito" ${tipo === 'credito' ? '' : 'hidden'}>
+      <div class="dos-columnas">
+        ${campoDia('diaCorte', 'Día de corte', c.diaCorte || '')}
+        ${campoDia('diaPago', 'Día de pago', c.diaPago || '')}
+      </div>
+      <p class="suave chica">El corte (facturación) define en qué mes se cobra cada compra o cuota. El pago es el día de vencimiento del estado de cuenta.</p>
+    </div>`;
+}
+
+/** Muestra u oculta los campos según el tipo elegido. */
+function conectarFormularioCuenta() {
+  const form = document.querySelector('#hoja form');
+  form.addEventListener('change', (evento) => {
+    if (evento.target.name !== 'tipoCuenta') return;
+    const tipo = evento.target.value;
+    form.querySelector('.solo-banco').hidden = tipo === 'efectivo';
+    form.querySelector('.solo-credito').hidden = tipo !== 'credito';
+  });
+  form.addEventListener('input', () => { form.querySelector('.hoja-error').textContent = ''; });
+}
+
+function leerFormularioCuenta(form) {
+  return {
+    nombre: form.nombre.value,
+    tipo: form.querySelector('[name=tipoCuenta]:checked')?.value,
+    banco: form.banco.value,
+    ultimos4: form.ultimos4.value,
+    diaCorte: form.diaCorte.value,
+    diaPago: form.diaPago.value,
+  };
+}
+
+function hojaAgregarCuenta() {
+  abrirHoja({
+    titulo: 'Agregar cuenta o tarjeta',
+    cuerpo: formularioCuenta(),
+    botones: [{ texto: 'Agregar', accion: 'agregar' }],
+  }, (accion, form) => {
+    try {
+      const cuenta = agregarCuenta(obtener(), leerFormularioCuenta(form));
+      guardarYAvisar(`"${nombreCuenta(cuenta)}" agregada.`);
+      return true;
+    } catch (error) {
+      errorHoja(error.message);
+      return false;
+    }
+  });
+  conectarFormularioCuenta();
+}
+
+function hojaEditarCuenta(id) {
+  const datos = obtener();
+  const cuenta = datos.cuentas.find((c) => c.id === id);
+  if (!cuenta) return;
+  const usados = movimientosDeCuenta(datos, id);
+  const botones = [{ texto: 'Guardar cambios', accion: 'guardar' }];
+  if (cuenta.archivada) botones.push({ texto: 'Volver a usar', accion: 'reactivar', clase: 'lila' });
+  else botones.push({ texto: usados ? 'Archivar' : 'Eliminar', accion: 'quitar', clase: 'peligro' });
+
+  abrirHoja({
+    titulo: cuenta.archivada ? 'Cuenta archivada' : 'Editar cuenta o tarjeta',
+    cuerpo: `${formularioCuenta(cuenta)}
+      <p class="suave">${usados ? `Tiene ${usados} movimiento(s).` : 'Aún no tiene movimientos.'}</p>`,
+    botones,
+  }, (accion, form) => {
+    if (accion === 'reactivar') {
+      reactivarCuenta(datos, id);
+      guardarYAvisar(`"${nombreCuenta(cuenta)}" se puede usar de nuevo.`);
+      return true;
+    }
+    if (accion === 'quitar') {
+      const pregunta = usados
+        ? `¿Archivar "${nombreCuenta(cuenta)}"? Ya no aparecerá al registrar movimientos, pero sus ${usados} movimiento(s) la conservan. Puedes volver a usarla cuando quieras.`
+        : `¿Eliminar "${nombreCuenta(cuenta)}"? No tiene movimientos.`;
+      if (!window.confirm(pregunta)) return false;
+      const resultado = quitarCuenta(datos, id);
+      guardarYAvisar(resultado === 'archivada' ? 'Cuenta archivada.' : 'Cuenta eliminada.');
+      return true;
+    }
+    try {
+      actualizarCuenta(datos, id, leerFormularioCuenta(form));
+      guardarYAvisar('Cambios guardados.');
+      return true;
+    } catch (error) {
+      errorHoja(error.message);
+      return false;
+    }
+  });
+  conectarFormularioCuenta();
+  document.activeElement?.blur();
+}
+
 function importar() {
   const selector = document.createElement('input');
   selector.type = 'file';
@@ -295,6 +458,8 @@ export function alTocarAjustes(accion, boton) {
   if (accion === 'editar') hojaEditar(tipo, id);
   if (accion === 'meta') hojaMeta();
   if (accion === 'mes-inicio') hojaMesInicio();
+  if (accion === 'agregar-cuenta') hojaAgregarCuenta();
+  if (accion === 'editar-cuenta') hojaEditarCuenta(id);
   if (accion === 'exportar') {
     entregarArchivo(`presupuesto-plus-respaldo-${hoy()}.json`, crearRespaldo(obtener()), 'application/json');
   }

@@ -23,7 +23,10 @@ export const VERSION_DATOS = 1;
  *   - ajustes: { 'AAAA-MM': { monto, dia? } }      cambio solo para ese mes
  *   - desde / hasta: mes en que el ítem empieza / deja de existir (hasta = null si sigue vigente)
  * movimientos [{ id, tipo:'gasto'|'ingreso', fecha:'AAAA-MM-DD', monto, detalle,
- *                categoriaId | fijoId | ingresoId (o null si es "Otro ingreso") }]
+ *                categoriaId | fijoId | ingresoId (o null si es "Otro ingreso"),
+ *                cuentaId (opcional: con qué cuenta o tarjeta se pagó o dónde llegó) }]
+ * cuentas     [{ id, nombre, tipo:'debito'|'credito'|'efectivo'|'ahorro', banco, ultimos4,
+ *                diaCorte, diaPago (solo crédito), archivada }]
  * objetivos   [{ id, nombre, meta, inicial, fechaLimite:'AAAA-MM', porcentaje }]
  * tema        'claro' | 'oscuro' — colores elegidos (si viene otro, por ejemplo 'pastel' de Mi Presupuesto, queda 'claro')
  */
@@ -36,6 +39,7 @@ export function datosVacios() {
     categorias: [],
     metaAhorro: { valores: [], ajustes: {} },
     movimientos: [],
+    cuentas: [],
     objetivos: [
       { id: 'emergencia', nombre: 'Fondo de emergencia', meta: 0, inicial: 0, fechaLimite: null, porcentaje: 0 },
       { id: 'viaje', nombre: 'Viaje', meta: 0, inicial: 0, fechaLimite: null, porcentaje: 0 },

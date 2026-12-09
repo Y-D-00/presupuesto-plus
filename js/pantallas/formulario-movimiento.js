@@ -6,6 +6,7 @@ import { obtener } from '../datos.js';
 import { valorEnMes } from '../plan.js';
 import { campoMonto } from '../ui.js';
 import { hoy, mesDe, leerMonto, escapar, nombreMes } from '../util.js';
+import { TIPOS_CUENTA, ORDEN_TIPOS, cuentasActivas, nombreCuenta, ultimaCuentaUsada } from '../cuentas.js';
 
 function chip(valor, texto, color, elegido, monto) {
   return `
@@ -77,10 +78,45 @@ function opciones(tipo, mes, elegido) {
       </div>` : ''}`;
 }
 
+const textoCuenta = (tipo) => (tipo === 'ingreso' ? '¿Dónde lo recibiste?' : '¿Con qué pagaste?');
+
+/**
+ * Botones para elegir la cuenta o tarjeta.
+ * `permitirSin`: al editar un movimiento antiguo que no tenía cuenta, se puede dejar así.
+ */
+function opcionesCuenta(elegida, permitirSin) {
+  const datos = obtener();
+  const activas = cuentasActivas(datos).sort((a, b) =>
+    ORDEN_TIPOS.indexOf(a.tipo) - ORDEN_TIPOS.indexOf(b.tipo) || a.nombre.localeCompare(b.nombre, 'es'));
+  if (!activas.length && !elegida) {
+    return `<p class="suave chica">Si agregas tus cuentas y tarjetas en <a href="#ajustes">Ajustes</a>, podrás elegir con cuál fue.</p>`;
+  }
+  const botonCuenta = (c) => `
+    <label class="chip gris chip-cuenta">
+      <input type="radio" name="cuenta" value="${c.id}" ${c.id === elegida ? 'checked' : ''}>
+      <span>${escapar(nombreCuenta(c))}<small>${TIPOS_CUENTA[c.tipo].nombre}${c.archivada ? ' · archivada' : ''}</small></span>
+    </label>`;
+  // Una cuenta archivada se muestra solo si este movimiento ya la usa
+  const archivada = datos.cuentas.find((c) => c.id === elegida && c.archivada);
+  return `
+    <div class="grupo-chips">
+      ${activas.map(botonCuenta).join('')}
+      ${archivada ? botonCuenta(archivada) : ''}
+      ${permitirSin ? `
+        <label class="chip gris chip-cuenta">
+          <input type="radio" name="cuenta" value="-" ${elegida ? '' : 'checked'}>
+          <span>Sin cuenta</span>
+        </label>` : ''}
+    </div>`;
+}
+
 /** HTML del formulario. `m` es el movimiento a editar (o datos iniciales). */
 export function formularioMovimiento(m = {}) {
   const tipo = m.tipo || 'gasto';
   const fecha = m.fecha || hoy();
+  // Movimiento guardado: su cuenta (o ninguna). Nuevo: la última cuenta usada.
+  const cuenta = m.id ? (m.cuentaId || '') : ultimaCuentaUsada(obtener(), tipo);
+  const permitirSin = Boolean(m.id && !m.cuentaId);
   return `
     <div class="segmentado" role="radiogroup" aria-label="Tipo de movimiento">
       <label><input type="radio" name="tipo" value="gasto" ${tipo === 'gasto' ? 'checked' : ''}><span>Gasto</span></label>
@@ -90,6 +126,10 @@ export function formularioMovimiento(m = {}) {
     <div class="campo">
       <label>${tipo === 'ingreso' ? '¿Qué ingreso es?' : '¿En qué gastaste?'}</label>
       <div class="opciones">${opciones(tipo, mesDe(fecha), destinoDe(m))}</div>
+    </div>
+    <div class="campo campo-cuenta" data-permitir-sin="${permitirSin}">
+      <label>${textoCuenta(tipo)}</label>
+      <div class="opciones-cuenta">${opcionesCuenta(cuenta, permitirSin)}</div>
     </div>
     <div class="campo">
       <label for="campo-fecha">Fecha</label>
@@ -116,6 +156,15 @@ export function conectarFormulario(form) {
       form.querySelector('.opciones').closest('.campo').querySelector('label').textContent =
         tipo === 'ingreso' ? '¿Qué ingreso es?' : '¿En qué gastaste?';
     }
+    if (campo.name === 'tipo') {
+      // Al cambiar entre gasto e ingreso se propone la cuenta que se usó la última vez para ese tipo
+      const caja = form.querySelector('.campo-cuenta');
+      const permitirSin = caja.dataset.permitirSin === 'true';
+      const actual = form.querySelector('[name=cuenta]:checked')?.value;
+      const propuesta = permitirSin ? (actual === '-' ? '' : actual || '') : ultimaCuentaUsada(obtener(), campo.value);
+      caja.querySelector('label').textContent = textoCuenta(campo.value);
+      caja.querySelector('.opciones-cuenta').innerHTML = opcionesCuenta(propuesta, permitirSin);
+    }
     if (campo.name === 'destino' && !leerMonto(form.monto.value)) {
       const propuesto = Number(campo.dataset.monto);
       if (propuesto > 0) form.monto.value = propuesto.toLocaleString('es-CL');
@@ -133,6 +182,12 @@ export function leerFormularioMovimiento(form) {
     monto: leerMonto(form.monto.value),
     detalle: form.detalle.value,
   };
+  const cuenta = form.querySelector('[name=cuenta]:checked')?.value || '';
+  const hayCuentas = form.querySelector('[name=cuenta]');
+  if (hayCuentas && !cuenta) {
+    throw new Error(tipo === 'ingreso' ? 'Elige dónde recibiste este ingreso.' : 'Elige con qué cuenta o tarjeta pagaste.');
+  }
+  if (cuenta && cuenta !== '-') campos.cuentaId = cuenta;
   if (tipo === 'ingreso') {
     if (!destino.startsWith('i:')) throw new Error('Elige qué ingreso es.');
     campos.ingresoId = destino.slice(2) || null;

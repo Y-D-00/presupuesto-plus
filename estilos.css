@@ -697,3 +697,19 @@ body {
 .grafico .barra-gasto { fill: var(--acento-fuerte); }
 .grafico .barra-gasto.sobre { fill: var(--alerta); }
 .grafico .barra-gasto.provisional { opacity: 0.55; }
+
+/* ---------- Cuentas y tarjetas ---------- */
+[hidden] { display: none !important; }
+.dos-columnas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.suave.chica { font-size: 13px; margin-top: -4px; }
+.archivadas { margin: 4px 0 10px; }
+.archivadas summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--texto-suave);
+}
+.archivadas .fila-boton strong { color: var(--texto-suave); }
+.chip-cuenta span { flex-direction: column; align-items: flex-start; justify-content: center; padding: 5px 14px; border-radius: 14px; line-height: 1.25; }
+.chip-cuenta small { font-size: 11px; font-weight: 500; color: var(--texto-suave); }

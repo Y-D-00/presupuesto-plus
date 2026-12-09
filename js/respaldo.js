@@ -6,6 +6,7 @@
 import { adaptar } from './datos.js';
 import { hoy } from './util.js';
 import { describirMovimiento } from './movimientos.js';
+import { TIPOS_CUENTA, nombreCuenta } from './cuentas.js';
 
 const MARCA = 'presupuesto-plus';
 // También acepta respaldos de la versión sencilla, para traer tus datos.
@@ -29,7 +30,7 @@ export function leerRespaldo(texto) {
   }
   const { app, exportado, ...datos } = contenido;
   const resultado = adaptar(datos);
-  for (const lista of ['ingresos', 'fijos', 'categorias', 'movimientos', 'objetivos']) {
+  for (const lista of ['ingresos', 'fijos', 'categorias', 'movimientos', 'objetivos', 'cuentas']) {
     if (!Array.isArray(resultado[lista])) throw new Error('El respaldo está incompleto o dañado.');
   }
   return resultado;
@@ -42,11 +43,13 @@ function celda(valor) {
 
 /** Texto CSV con todos los movimientos, separados por punto y coma. */
 export function movimientosACSV(datos) {
-  const filas = [['Fecha', 'Tipo', 'Categoría', 'Detalle', 'Monto']];
+  const filas = [['Fecha', 'Tipo', 'Categoría', 'Detalle', 'Monto', 'Cuenta', 'Tipo de cuenta', 'Banco']];
   const ordenados = [...datos.movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha));
   for (const m of ordenados) {
     const { tipo, nombre } = describirMovimiento(datos, m);
-    filas.push([m.fecha, tipo, nombre, m.detalle || '', Math.round(m.monto)]);
+    const cuenta = datos.cuentas.find((c) => c.id === m.cuentaId);
+    filas.push([m.fecha, tipo, nombre, m.detalle || '', Math.round(m.monto),
+      cuenta ? nombreCuenta(cuenta) : '', cuenta ? TIPOS_CUENTA[cuenta.tipo].nombre : '', cuenta?.banco || '']);
   }
   // El carácter inicial (BOM) hace que Excel muestre bien los tildes y la ñ.
   return '﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n') + '\r\n';

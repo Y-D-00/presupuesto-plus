@@ -6,7 +6,7 @@ import { nuevoId, mesDe } from './util.js';
 import { asegurarMesInicio } from './plan.js';
 
 /** Revisa y ordena los campos de un movimiento. Lanza un error con explicación si falta algo. */
-export function limpiarMovimiento({ tipo, fecha, monto, detalle, categoriaId, fijoId, ingresoId }) {
+export function limpiarMovimiento({ tipo, fecha, monto, detalle, categoriaId, fijoId, ingresoId, cuentaId }) {
   if (tipo !== 'gasto' && tipo !== 'ingreso') throw new Error('Elige si es gasto o ingreso.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) throw new Error('Elige una fecha.');
   const montoEntero = Math.round(Number(monto) || 0);
@@ -22,6 +22,7 @@ export function limpiarMovimiento({ tipo, fecha, monto, detalle, categoriaId, fi
   } else {
     throw new Error('Elige una categoría o un gasto fijo.');
   }
+  if (cuentaId) resultado.cuentaId = cuentaId;
   return resultado;
 }
 

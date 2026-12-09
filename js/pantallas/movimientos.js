@@ -8,6 +8,7 @@ import {
 } from '../movimientos.js';
 import { estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar } from '../ui.js';
 import { pesos, nombreMes, escapar, fechaCorta } from '../util.js';
+import { nombreCuenta } from '../cuentas.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
 
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -53,13 +54,14 @@ export function dibujarMovimientos() {
         <ul class="lista">
           ${g.items.map((m) => {
             const { tipo, nombre } = describirMovimiento(datos, m);
+            const cuenta = datos.cuentas.find((c) => c.id === m.cuentaId);
             return `
             <li>
               <button type="button" class="fila-boton" data-accion="editar-movimiento" data-id="${m.id}">
                 <span class="icono-tipo ${m.tipo === 'ingreso' ? 'durazno' : m.fijoId ? 'lila' : 'verde'}" aria-hidden="true">${m.tipo === 'ingreso' ? '+' : '−'}</span>
                 <span>
                   <strong>${escapar(nombre)}</strong>
-                  <small>${tipo}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</small>
+                  <small>${tipo}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</small>
                 </span>
                 <span class="monto-fila ${m.tipo}">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
               </button>
