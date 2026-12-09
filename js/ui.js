@@ -44,8 +44,9 @@ export function campoTexto(nombre, etiqueta, valor = '', extra = '') {
     </div>`;
 }
 
-export function campoMonto(nombre, etiqueta, valor = 0) {
-  const texto = valor ? Number(valor).toLocaleString('es-CL') : '';
+/** `mostrarCero`: escribe "0" en vez de dejar el campo vacío (para saldos que son exactamente 0). */
+export function campoMonto(nombre, etiqueta, valor = 0, mostrarCero = false) {
+  const texto = valor || (mostrarCero && valor === 0) ? Number(valor).toLocaleString('es-CL') : '';
   return `
     <div class="campo">
       <label for="campo-${nombre}">${etiqueta}</label>

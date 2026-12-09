@@ -47,7 +47,8 @@ export function movimientosACSV(datos) {
   const ordenados = [...datos.movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha));
   for (const m of ordenados) {
     const { tipo, nombre } = describirMovimiento(datos, m);
-    const cuenta = datos.cuentas.find((c) => c.id === m.cuentaId);
+    // En un traspaso, la cuenta es la de donde sale la plata (la de destino va en la categoría)
+    const cuenta = datos.cuentas.find((c) => c.id === (m.cuentaId ?? m.desdeId));
     filas.push([m.fecha, tipo, nombre, m.detalle || '', Math.round(m.monto),
       cuenta ? nombreCuenta(cuenta) : '', cuenta ? TIPOS_CUENTA[cuenta.tipo].nombre : '', cuenta?.banco || '']);
   }

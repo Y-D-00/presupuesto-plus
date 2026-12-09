@@ -9,10 +9,11 @@ import { pesos, leerMonto, sumarMeses, diasDelMes } from './util.js';
 import {
   valorEnMes, planDelMes, cambiarDesde, cambiarSoloMes, quitarCambioMes, eliminarDesde, agregarItem,
 } from './plan.js';
-import { limpiarMovimiento, movimientosDelMes } from './movimientos.js';
+import { limpiarMovimiento, movimientosDelMes, describirMovimiento } from './movimientos.js';
 import { crearRespaldo, leerRespaldo, movimientosACSV } from './respaldo.js';
 import {
   limpiarCuenta, agregarCuenta, actualizarCuenta, quitarCuenta, nombreCuenta, ultimaCuentaUsada, gastoPorCuenta,
+  saldoCuenta, estadoCuenta, resumenCuentas, faltanteEnCuenta, cuentasParaCubrir, movimientosDeCuenta,
 } from './cuentas.js';
 import {
   mesesEntre, diasQueQuedan, totalesDelMes, categoriasDelMes, puedoGastar, estadoFijos,
@@ -497,6 +498,104 @@ prueba('El movimiento guarda su cuenta y el CSV la muestra', () => {
 prueba('Datos sin cuentas (versión anterior) quedan con la lista vacía', () => {
   const { cuentas, ...antiguos } = datosVacios();
   igual(adaptar(antiguos).cuentas, []);
+});
+
+grupo('Saldos, cupos y traspasos');
+// "Hoy" es el 7 de diciembre a las 12:00. Se anota el saldo en ese momento.
+const MEDIODIA = new Date(2026, 11, 7, 12, 0, 0);
+function conSaldos() {
+  const d = conCuentas();
+  d.movimientos = [];
+  actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', banco: 'Banco Uno', saldoHoy: 500000 }, MEDIODIA);
+  actualizarCuenta(d, 'visa', { nombre: 'Visa', tipo: 'credito', banco: 'Banco Uno', ultimos4: '1234', diaCorte: 20, diaPago: 5,
+    cupo: 1000000, saldoHoy: 300000 }, MEDIODIA);
+  actualizarCuenta(d, 'billetera', { nombre: 'Billetera', tipo: 'efectivo', saldoHoy: 20000 }, MEDIODIA);
+  d.cuentas.push({ id: 'ahorro', nombre: 'Ahorro', tipo: 'ahorro', banco: 'Banco Dos', ultimos4: '', archivada: false,
+    saldoInicial: 800000, fechaSaldo: HOY, momentoSaldo: MEDIODIA.getTime() });
+  return d;
+}
+const momento = (h) => new Date(2026, 11, 7, h, 0, 0).getTime();
+const cuenta = (d, id) => d.cuentas.find((c) => c.id === id);
+
+prueba('Al anotar el saldo de una tarjeta de crédito se guarda lo usado en negativo y su cupo', () => {
+  const d = conSaldos();
+  const visa = cuenta(d, 'visa');
+  igual([visa.saldoInicial, visa.cupo, visa.fechaSaldo], [-300000, 1000000, HOY]);
+  igual(estadoCuenta(d, visa, HOY), { saldo: -300000, usado: 300000, cupo: 1000000, disponible: 700000 });
+  igual(estadoCuenta(d, cuenta(d, 'cte'), HOY), { saldo: 500000, disponible: 500000 });
+});
+prueba('El saldo se actualiza solo con los movimientos posteriores a cuando se anotó', () => {
+  const d = conSaldos();
+  d.movimientos.push(
+    mov('gasto', '2026-12-06', 99999, { categoriaId: 'super', cuentaId: 'cte' }),                  // día anterior: ya estaba en el saldo
+    { ...mov('gasto', HOY, 11111, { categoriaId: 'super', cuentaId: 'cte' }), creado: momento(9) },  // hoy, antes de anotarlo
+    { ...mov('gasto', HOY, 40000, { categoriaId: 'super', cuentaId: 'cte' }), creado: momento(15) }, // hoy, después
+    { ...mov('ingreso', HOY, 100000, { ingresoId: null, cuentaId: 'cte' }), creado: momento(16) },
+    mov('gasto', '2026-12-20', 70000, { categoriaId: 'super', cuentaId: 'cte' }),                  // futuro: aún no cuenta
+  );
+  igual(saldoCuenta(d, cuenta(d, 'cte'), HOY), 500000 - 40000 + 100000);
+  igual(saldoCuenta(d, cuenta(d, 'cte'), '2026-12-20'), 560000 - 70000);  // al llegar esa fecha, sí
+});
+prueba('Comprar con la tarjeta de crédito baja su disponible', () => {
+  const d = conSaldos();
+  d.movimientos.push(mov('gasto', '2026-12-08', 50000, { categoriaId: 'super', cuentaId: 'visa' }));
+  igual(estadoCuenta(d, cuenta(d, 'visa'), '2026-12-08').disponible, 650000);
+  igual(estadoCuenta(d, cuenta(d, 'visa'), '2026-12-08').usado, 350000);
+});
+prueba('Pagar la tarjeta es un traspaso: baja la cuenta corriente y libera cupo, sin ser gasto', () => {
+  const d = conSaldos();
+  d.movimientos.push(mov('traspaso', '2026-12-08', 300000, { desdeId: 'cte', haciaId: 'visa' }));
+  igual(saldoCuenta(d, cuenta(d, 'cte'), '2026-12-08'), 200000);
+  igual(estadoCuenta(d, cuenta(d, 'visa'), '2026-12-08').disponible, 1000000);
+  igual(gastoPorCuenta(d, '2026-12').total, 0);
+  igual(totalesDelMes(d, '2026-12'), { ingresos: 0, gastos: 0, gastosFijos: 0, gastosVariables: 0, ahorro: 0 });
+  igual(describirMovimiento(d, d.movimientos[0]), { tipo: 'Pago de tarjeta', nombre: 'Cuenta corriente → Visa ····1234' });
+  igual(movimientosDeCuenta(d, 'visa'), 1);   // por eso se archiva en vez de borrarse
+});
+prueba('Revisar los datos de un traspaso', () => {
+  igual(limpiarMovimiento({ tipo: 'traspaso', fecha: HOY, monto: '5000', desdeId: 'cte', haciaId: 'ahorro', cuentaId: 'x' }),
+    { tipo: 'traspaso', fecha: HOY, monto: 5000, detalle: '', desdeId: 'cte', haciaId: 'ahorro' });
+  lanzaError(() => limpiarMovimiento({ tipo: 'traspaso', fecha: HOY, monto: 5, haciaId: 'a' }), 'sale');
+  lanzaError(() => limpiarMovimiento({ tipo: 'traspaso', fecha: HOY, monto: 5, desdeId: 'a' }), 'llega');
+  lanzaError(() => limpiarMovimiento({ tipo: 'traspaso', fecha: HOY, monto: 5, desdeId: 'a', haciaId: 'a' }), 'distintas');
+  lanzaError(() => limpiarMovimiento({ tipo: 'otro', fecha: HOY, monto: 5 }), 'traspaso');
+});
+prueba('Total disponible y separado por banco', () => {
+  const d = conSaldos();
+  d.cuentas.push({ id: 'nueva', nombre: 'Cuenta vista', tipo: 'debito', banco: 'Banco Dos', ultimos4: '', archivada: false });
+  const r = resumenCuentas(d, HOY);
+  igual([r.tuPlata, r.cupoDisponible, r.usadoTarjetas], [500000 + 20000 + 800000, 700000, 300000]);
+  igual(r.bancos.map((b) => [b.banco, b.tuPlata, b.cupoDisponible, b.cuentas.length]),
+    [['Banco Dos', 800000, 0, 2], ['Banco Uno', 500000, 700000, 2], ['Efectivo', 20000, 0, 1]]);
+  igual(r.sinSaldo.map((c) => c.nombre), ['Cuenta vista']);   // sin saldo anotado: no se suma
+});
+prueba('Si una cuenta queda en negativo, se sabe cuánto falta y con qué cubrirlo', () => {
+  const d = conSaldos();
+  d.movimientos.push(mov('gasto', '2026-12-08', 26000, { categoriaId: 'super', cuentaId: 'billetera' }));
+  igual(faltanteEnCuenta(d, 'billetera', '2026-12-08'), 6000);
+  igual(faltanteEnCuenta(d, 'cte', '2026-12-08'), 0);
+  igual(faltanteEnCuenta(d, 'visa', '2026-12-08'), 0);   // el crédito no "queda en negativo": usa cupo
+  igual(cuentasParaCubrir(d, 'billetera', '2026-12-08').map((o) => [o.cuenta.id, o.disponible]),
+    [['ahorro', 800000], ['visa', 700000], ['cte', 500000]]);
+  d.movimientos.push(mov('traspaso', '2026-12-08', 6000, { desdeId: 'ahorro', haciaId: 'billetera' }));
+  igual(faltanteEnCuenta(d, 'billetera', '2026-12-08'), 0);
+});
+prueba('Cambiar el saldo de una cuenta lo vuelve a anotar desde ese momento; vacío lo quita', () => {
+  const d = conSaldos();
+  d.movimientos.push({ ...mov('gasto', HOY, 30000, { categoriaId: 'super', cuentaId: 'cte' }), creado: momento(13) });
+  actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', saldoHoy: 450000 }, new Date(2026, 11, 7, 14, 0, 0));
+  igual(saldoCuenta(d, cuenta(d, 'cte'), HOY), 450000);   // el gasto de las 13:00 ya estaba incluido
+  actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito' });   // sin saldoHoy: no cambia
+  igual(saldoCuenta(d, cuenta(d, 'cte'), HOY), 450000);
+  actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', saldoHoy: null });
+  igual([saldoCuenta(d, cuenta(d, 'cte'), HOY), 'fechaSaldo' in cuenta(d, 'cte')], [null, false]);
+  const nueva = agregarCuenta(d, { nombre: 'Caja', tipo: 'efectivo', saldoHoy: 0 }, MEDIODIA);
+  igual(saldoCuenta(d, nueva, HOY), 0);   // saldo cero es un saldo, no "sin saldo"
+});
+prueba('El CSV muestra los traspasos con la cuenta de origen y la de destino', () => {
+  const d = conSaldos();
+  d.movimientos.push(mov('traspaso', '2026-12-08', 6000, { desdeId: 'ahorro', haciaId: 'billetera' }));
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Traspaso;Ahorro → Billetera;;6000;Ahorro;Ahorro;Banco Dos');
 });
 
 // ---------- Mostrar resultados ----------

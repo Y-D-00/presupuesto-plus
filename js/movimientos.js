@@ -1,18 +1,31 @@
 // ============================================================
-// Movimientos: cada ingreso o gasto que registras.
+// Movimientos: cada ingreso, gasto o traspaso que registras.
+//
+// Un TRASPASO mueve plata entre dos cuentas tuyas (por ejemplo,
+// pagar la tarjeta de crédito desde la cuenta corriente). No es
+// gasto ni ingreso: solo cambia los saldos de esas dos cuentas.
 // ============================================================
 
 import { nuevoId, mesDe } from './util.js';
 import { asegurarMesInicio } from './plan.js';
+import { nombreCuenta } from './cuentas.js';
 
 /** Revisa y ordena los campos de un movimiento. Lanza un error con explicación si falta algo. */
-export function limpiarMovimiento({ tipo, fecha, monto, detalle, categoriaId, fijoId, ingresoId, cuentaId }) {
-  if (tipo !== 'gasto' && tipo !== 'ingreso') throw new Error('Elige si es gasto o ingreso.');
+export function limpiarMovimiento({
+  tipo, fecha, monto, detalle, categoriaId, fijoId, ingresoId, cuentaId, desdeId, haciaId,
+}) {
+  if (!['gasto', 'ingreso', 'traspaso'].includes(tipo)) throw new Error('Elige si es gasto, ingreso o traspaso.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) throw new Error('Elige una fecha.');
   const montoEntero = Math.round(Number(monto) || 0);
   if (montoEntero <= 0) throw new Error('Escribe un monto mayor que cero.');
 
   const resultado = { tipo, fecha, monto: montoEntero, detalle: String(detalle || '').trim() };
+  if (tipo === 'traspaso') {
+    if (!desdeId) throw new Error('Elige de qué cuenta sale la plata.');
+    if (!haciaId) throw new Error('Elige a qué cuenta llega la plata.');
+    if (desdeId === haciaId) throw new Error('Elige dos cuentas distintas.');
+    return { ...resultado, desdeId, haciaId };
+  }
   if (tipo === 'ingreso') {
     resultado.ingresoId = ingresoId || null; // null = "Otro ingreso"
   } else if (fijoId) {
@@ -55,6 +68,15 @@ export function movimientosDelMes(datos, mes) {
 /** Nombre que se muestra para un movimiento: { tipo, nombre }. */
 export function describirMovimiento(datos, m) {
   const buscar = (lista, id) => datos[lista].find((i) => i.id === id)?.nombre;
+  if (m.tipo === 'traspaso') {
+    const cuenta = (id) => datos.cuentas.find((c) => c.id === id);
+    const hacia = cuenta(m.haciaId);
+    const nombre = (c) => (c ? nombreCuenta(c) : 'Cuenta eliminada');
+    return {
+      tipo: hacia?.tipo === 'credito' ? 'Pago de tarjeta' : 'Traspaso',
+      nombre: `${nombre(cuenta(m.desdeId))} → ${nombre(hacia)}`,
+    };
+  }
   if (m.tipo === 'ingreso') {
     if (!m.ingresoId) return { tipo: 'Ingreso', nombre: 'Otro ingreso' };
     return { tipo: 'Ingreso', nombre: buscar('ingresos', m.ingresoId) ?? 'Ingreso eliminado' };

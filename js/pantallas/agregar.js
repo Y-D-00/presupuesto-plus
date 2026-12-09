@@ -7,6 +7,7 @@ import { agregarMovimiento, describirMovimiento } from '../movimientos.js';
 import { avisar, redibujar } from '../ui.js';
 import { pesos, hoy } from '../util.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
+import { ofrecerCubrir } from './cubrir.js';
 
 // Se recuerdan el tipo y la fecha mientras la app está abierta, para registrar varios seguidos.
 const recordado = { tipo: 'gasto', fecha: null };
@@ -31,11 +32,15 @@ export function alMostrarAgregar(pantalla) {
       if (!guardar()) { avisar('No se pudo guardar. Revisa el espacio del teléfono.'); return; }
       recordado.tipo = movimiento.tipo;
       recordado.fecha = movimiento.fecha === hoy() ? null : movimiento.fecha;
-      const { nombre } = describirMovimiento(datos, movimiento);
-      avisar(movimiento.tipo === 'ingreso'
-        ? `Ingreso guardado: ${pesos(movimiento.monto)} de ${nombre}.`
-        : `Gasto guardado: ${pesos(movimiento.monto)} en ${nombre}.`);
+      const { tipo, nombre } = describirMovimiento(datos, movimiento);
+      const textos = {
+        ingreso: `Ingreso guardado: ${pesos(movimiento.monto)} de ${nombre}.`,
+        gasto: `Gasto guardado: ${pesos(movimiento.monto)} en ${nombre}.`,
+        traspaso: `${tipo} guardado: ${pesos(movimiento.monto)}, ${nombre}.`,
+      };
+      avisar(textos[movimiento.tipo]);
       redibujar();
+      ofrecerCubrir(movimiento);
     } catch (error) {
       form.querySelector('.hoja-error').textContent = error.message;
     }

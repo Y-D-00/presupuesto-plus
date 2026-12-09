@@ -7,7 +7,7 @@
 // el número de VERSION para que el teléfono descargue la copia nueva.
 // ============================================================
 
-const VERSION = 'v1.2';
+const VERSION = 'v1.3';
 const NOMBRE_COPIA = `presupuesto-plus-${VERSION}`;
 
 const ARCHIVOS = [
@@ -29,6 +29,7 @@ const ARCHIVOS = [
   'js/pantallas/ajustes.js',
   'js/pantallas/objetivos.js',
   'js/pantallas/agregar.js',
+  'js/pantallas/cubrir.js',
   'js/pantallas/movimientos.js',
   'js/pantallas/formulario-movimiento.js',
   'fuentes/montserrat.woff2',

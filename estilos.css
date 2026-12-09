@@ -713,3 +713,14 @@ body {
 .archivadas .fila-boton strong { color: var(--texto-suave); }
 .chip-cuenta span { flex-direction: column; align-items: flex-start; justify-content: center; padding: 5px 14px; border-radius: 14px; line-height: 1.25; }
 .chip-cuenta small { font-size: 11px; font-weight: 500; color: var(--texto-suave); }
+
+/* ---------- Saldos, traspasos y vista de cuentas ---------- */
+.segmentado.tres { grid-template-columns: repeat(3, 1fr); }
+.icono-tipo.gris { background: var(--gris); }
+.monto-fila.traspaso { color: var(--texto-suave); }
+.monto-fila.negativo, strong.negativo { color: var(--alerta); }
+strong.negativo { white-space: nowrap; }
+.monto-fila small { font-weight: 500; }
+.lista.cuentas-disponible li { display: flex; align-items: center; gap: 10px; }
+.lista.cuentas-disponible li > span:first-child { display: flex; flex-direction: column; }
+.lista.cuentas-disponible small { color: var(--texto-suave); font-size: 13px; }

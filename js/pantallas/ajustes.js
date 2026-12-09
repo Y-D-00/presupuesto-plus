@@ -16,10 +16,10 @@ import { pesos, nombreMes, leerMonto, escapar, hoy, mesDe } from '../util.js';
 import { TEMAS, aplicarTema, temaValido } from '../tema.js';
 import {
   TIPOS_CUENTA, ORDEN_TIPOS, nombreCuenta, agregarCuenta, actualizarCuenta, quitarCuenta,
-  reactivarCuenta, movimientosDeCuenta,
+  reactivarCuenta, movimientosDeCuenta, estadoCuenta,
 } from '../cuentas.js';
 
-export const VERSION_APP = '1.2';
+export const VERSION_APP = '1.3';
 
 const SECCIONES = {
   ingresos: {
@@ -49,6 +49,18 @@ function detalleCuenta(c) {
   ].filter(Boolean).join(' · ');
 }
 
+/** Lo que se muestra a la derecha: el saldo (o el disponible de una tarjeta). */
+function cifraCuenta(c) {
+  const e = estadoCuenta(obtener(), c, hoy());
+  if (e.saldo === null) return '<span class="suave chica">Sin saldo</span>';
+  if (c.tipo === 'credito') {
+    return e.disponible === null
+      ? `<span class="monto-fila"><small class="suave">Usado</small> ${pesos(e.usado)}</span>`
+      : `<span class="monto-fila"><small class="suave">Disp.</small> ${pesos(e.disponible)}</span>`;
+  }
+  return `<span class="monto-fila">${pesos(e.saldo)}</span>`;
+}
+
 function filaCuenta(c) {
   return `
     <li>
@@ -57,6 +69,7 @@ function filaCuenta(c) {
           <strong>${escapar(nombreCuenta(c))}</strong>
           <small>${detalleCuenta(c)}</small>
         </span>
+        ${c.archivada ? '' : cifraCuenta(c)}
       </button>
     </li>`;
 }
@@ -69,7 +82,8 @@ function seccionCuentas(datos) {
   return `
     <section class="tarjeta">
       <h2>Cuentas y tarjetas</h2>
-      <p class="nota sin-margen">Valen para todos los meses. Al registrar un gasto o ingreso eliges con cuál fue.</p>
+      <p class="nota sin-margen">Valen para todos los meses. Al registrar un gasto o ingreso eliges con cuál fue.
+        Anota el saldo de hoy de cada una y la app lo irá actualizando.</p>
       ${activas.length
         ? `<ul class="lista">${activas.map(filaCuenta).join('')}</ul>`
         : '<p class="suave">Aún no agregas cuentas. Agrega tus tarjetas de débito y crédito, tu efectivo y tus ahorros.</p>'}
@@ -316,6 +330,11 @@ function hojaMesInicio() {
 
 function formularioCuenta(c = {}) {
   const tipo = c.tipo || 'debito';
+  // Saldo de hoy (ya actualizado con los movimientos). En crédito: lo usado.
+  const e = c.id ? estadoCuenta(obtener(), c, hoy()) : { saldo: null };
+  const tieneSaldo = e.saldo !== null;
+  const saldo = tieneSaldo && tipo !== 'credito' ? e.saldo : 0;
+  const usado = tieneSaldo && tipo === 'credito' ? e.usado : 0;
   const bancos = [...new Set(obtener().cuentas.map((x) => x.banco).filter(Boolean))].sort();
   return `
     ${campoTexto('nombre', 'Nombre', c.nombre || '', 'placeholder="Ej: Visa, Cuenta RUT, Billetera"')}
@@ -336,7 +355,16 @@ function formularioCuenta(c = {}) {
         'inputmode="numeric" maxlength="4" placeholder="Ej: 1234"')}
       <p class="suave chica">Sirven para distinguir dos tarjetas del mismo banco. Nunca escribas el número completo.</p>
     </div>
+    <div class="solo-saldo" ${tipo === 'credito' ? 'hidden' : ''}>
+      ${campoMonto('saldoHoy', 'Saldo hoy <span class="suave">(opcional)</span>', saldo, tieneSaldo && tipo !== 'credito')}
+      <p class="suave chica">Lo que tienes hoy en esta cuenta. Desde ahora la app lo actualiza con cada gasto, ingreso y traspaso.</p>
+    </div>
     <div class="solo-credito" ${tipo === 'credito' ? '' : 'hidden'}>
+      <div class="dos-columnas">
+        ${campoMonto('cupo', 'Cupo total', c.cupo || 0)}
+        ${campoMonto('usadoHoy', 'Usado hoy', usado, tieneSaldo && tipo === 'credito')}
+      </div>
+      <p class="suave chica">"Usado hoy" es lo que debes hoy en la tarjeta (facturado y por facturar). Así la app calcula tu cupo disponible.</p>
       <div class="dos-columnas">
         ${campoDia('diaCorte', 'Día de corte', c.diaCorte || '')}
         ${campoDia('diaPago', 'Día de pago', c.diaPago || '')}
@@ -353,18 +381,37 @@ function conectarFormularioCuenta() {
     const tipo = evento.target.value;
     form.querySelector('.solo-banco').hidden = tipo === 'efectivo';
     form.querySelector('.solo-credito').hidden = tipo !== 'credito';
+    form.querySelector('.solo-saldo').hidden = tipo === 'credito';
   });
   form.addEventListener('input', () => { form.querySelector('.hoja-error').textContent = ''; });
+  // Se recuerda el saldo mostrado: si no se cambia, no se vuelve a anotar.
+  for (const campo of [form.saldoHoy, form.usadoHoy]) campo.dataset.original = campo.value;
 }
 
-function leerFormularioCuenta(form) {
+/**
+ * Saldo escrito en el formulario: número, null (vacío = sin saldo) o undefined (no se tocó).
+ * Si cambió el tipo de cuenta, se lee siempre.
+ */
+function leerSaldo(campo, tipoCambio) {
+  const texto = campo.value.trim();
+  if (!tipoCambio && texto === campo.dataset.original) return undefined;
+  if (!texto) return null;
+  const numero = leerMonto(texto);
+  return texto.startsWith('-') ? -numero : numero;
+}
+
+function leerFormularioCuenta(form, tipoAnterior) {
+  const tipo = form.querySelector('[name=tipoCuenta]:checked')?.value;
+  const tipoCambio = tipoAnterior !== undefined && tipo !== tipoAnterior;
   return {
     nombre: form.nombre.value,
-    tipo: form.querySelector('[name=tipoCuenta]:checked')?.value,
+    tipo,
     banco: form.banco.value,
     ultimos4: form.ultimos4.value,
     diaCorte: form.diaCorte.value,
     diaPago: form.diaPago.value,
+    cupo: leerMonto(form.cupo.value),
+    saldoHoy: leerSaldo(tipo === 'credito' ? form.usadoHoy : form.saldoHoy, tipoCambio),
   };
 }
 
@@ -416,7 +463,7 @@ function hojaEditarCuenta(id) {
       return true;
     }
     try {
-      actualizarCuenta(datos, id, leerFormularioCuenta(form));
+      actualizarCuenta(datos, id, leerFormularioCuenta(form, cuenta.tipo));
       guardarYAvisar('Cambios guardados.');
       return true;
     } catch (error) {

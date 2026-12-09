@@ -10,6 +10,14 @@ import { estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar } from '..
 import { pesos, nombreMes, escapar, fechaCorta } from '../util.js';
 import { nombreCuenta } from '../cuentas.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
+import { ofrecerCubrir } from './cubrir.js';
+
+// Ícono, color y signo de cada movimiento en la lista
+function aspecto(m) {
+  if (m.tipo === 'ingreso') return { color: 'durazno', signo: '+' };
+  if (m.tipo === 'traspaso') return { color: 'gris', signo: '' };
+  return { color: m.fijoId ? 'lila' : 'verde', signo: '−' };
+}
 
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -55,15 +63,16 @@ export function dibujarMovimientos() {
           ${g.items.map((m) => {
             const { tipo, nombre } = describirMovimiento(datos, m);
             const cuenta = datos.cuentas.find((c) => c.id === m.cuentaId);
+            const { color, signo } = aspecto(m);
             return `
             <li>
               <button type="button" class="fila-boton" data-accion="editar-movimiento" data-id="${m.id}">
-                <span class="icono-tipo ${m.tipo === 'ingreso' ? 'durazno' : m.fijoId ? 'lila' : 'verde'}" aria-hidden="true">${m.tipo === 'ingreso' ? '+' : '−'}</span>
+                <span class="icono-tipo ${color}" aria-hidden="true">${m.tipo === 'traspaso' ? '⇄' : signo}</span>
                 <span>
                   <strong>${escapar(nombre)}</strong>
                   <small>${tipo}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</small>
                 </span>
-                <span class="monto-fila ${m.tipo}">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
+                <span class="monto-fila ${m.tipo}">${signo}${pesos(m.monto)}</span>
               </button>
             </li>`;
           }).join('')}
@@ -91,8 +100,9 @@ function hojaEditar(id) {
       redibujar();
       return true;
     }
+    let actualizado;
     try {
-      actualizarMovimiento(datos, id, leerFormularioMovimiento(form));
+      actualizado = actualizarMovimiento(datos, id, leerFormularioMovimiento(form));
     } catch (error) {
       errorHoja(error.message);
       return false;
@@ -100,6 +110,8 @@ function hojaEditar(id) {
     if (guardar()) avisar('Cambios guardados.');
     else avisar('No se pudo guardar. Revisa el espacio del teléfono.');
     redibujar();
+    // Después de cerrar esta hoja, si la cuenta quedó en negativo se pregunta cómo cubrirlo
+    setTimeout(() => ofrecerCubrir(actualizado), 0);
     return true;
   });
   conectarFormulario(document.querySelector('#hoja form'));

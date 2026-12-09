@@ -1,6 +1,7 @@
 // ============================================================
 // Pantalla Resumen: el mes (cuánto puedes gastar, categorías,
-// gastos fijos y ahorro) y la vista del año con su gráfico.
+// gastos fijos y ahorro), la vista del año con su gráfico y la
+// vista de cuentas (cuánto tienes disponible, total y por banco).
 // ============================================================
 
 import { obtener, guardar } from '../datos.js';
@@ -11,19 +12,83 @@ import {
   pesos, pesosCorto, hoy, mesDe, nombreMes, nombreMesCorto, sumarMeses, escapar,
 } from '../util.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
-import { TIPOS_CUENTA, gastoPorCuenta } from '../cuentas.js';
+import { TIPOS_CUENTA, gastoPorCuenta, resumenCuentas, nombreCuenta } from '../cuentas.js';
+import { ofrecerCubrir } from './cubrir.js';
 
-// 'mes' o 'anio'
+// 'mes', 'anio' o 'cuentas'
 let vista = 'mes';
 
 const porcentaje = (parte, total) => (total > 0 ? Math.max(0, Math.min(100, Math.round((parte / total) * 100))) : 0);
 
 function selectorVista() {
   return `
-    <div class="segmentado botones" role="tablist" aria-label="Vista">
+    <div class="segmentado botones tres" role="tablist" aria-label="Vista">
       <button type="button" role="tab" data-accion="vista-mes" aria-selected="${vista === 'mes'}">Mes</button>
       <button type="button" role="tab" data-accion="vista-anio" aria-selected="${vista === 'anio'}">Año</button>
+      <button type="button" role="tab" data-accion="vista-cuentas" aria-selected="${vista === 'cuentas'}">Cuentas</button>
     </div>`;
+}
+
+// ---------- Vista de cuentas ----------
+
+function filaCuentaDisponible(f) {
+  const c = f.cuenta;
+  const tipo = TIPOS_CUENTA[c.tipo].nombre;
+  let detalle = tipo;
+  let cifra = '<span class="suave chica">Sin saldo</span>';
+  if (f.saldo !== null && c.tipo === 'credito') {
+    detalle = `${tipo} · usado ${pesos(f.usado)}${f.cupo ? ` de ${pesos(f.cupo)}` : ''}`;
+    cifra = f.disponible === null
+      ? '<span class="suave chica">Sin cupo anotado</span>'
+      : `<span class="monto-fila ${f.disponible < 0 ? 'negativo' : ''}"><small class="suave">Disp.</small> ${pesos(f.disponible)}</span>`;
+  } else if (f.saldo !== null) {
+    cifra = `<span class="monto-fila ${f.saldo < 0 ? 'negativo' : ''}">${pesos(f.saldo)}</span>`;
+  }
+  return `
+    <li>
+      <span><strong>${escapar(nombreCuenta(c))}</strong><small>${detalle}</small></span>
+      ${cifra}
+    </li>`;
+}
+
+function dibujarCuentas() {
+  const datos = obtener();
+  const r = resumenCuentas(datos, hoy());
+  if (!r.bancos.length) {
+    return `
+      <section class="tarjeta vacio">
+        <div class="dibujo" aria-hidden="true">🏦</div>
+        <h2>Aún no tienes cuentas</h2>
+        <p>Agrega tus cuentas y tarjetas con su saldo de hoy para ver cuánto tienes disponible.</p>
+        <a class="boton" href="#ajustes">Ir a Ajustes</a>
+      </section>`;
+  }
+  return `
+    <section class="tarjeta rosado">
+      <div class="etiqueta">Tu plata disponible hoy</div>
+      <div class="cifra-grande ${r.tuPlata < 0 ? 'negativo' : ''}">${pesos(r.tuPlata)}</div>
+      <p class="nota sin-margen">Suma de tus cuentas de débito, efectivo y ahorro.</p>
+      ${r.hayCredito ? `
+        <div class="mini-cifras">
+          <div><span class="suave">Cupo disponible en tarjetas</span><strong>${pesos(r.cupoDisponible)}</strong></div>
+          <div><span class="suave">Usado en tarjetas</span><strong>${pesos(r.usadoTarjetas)}</strong></div>
+        </div>` : ''}
+    </section>
+    ${r.bancos.map((b) => {
+      const conSaldo = b.cuentas.filter((f) => f.saldo !== null);
+      const tienePlata = conSaldo.some((f) => f.cuenta.tipo !== 'credito');
+      const tieneCupo = conSaldo.some((f) => f.cuenta.tipo === 'credito' && f.disponible !== null);
+      return `
+      <section class="tarjeta">
+        <div class="fila"><h2>${escapar(b.banco)}</h2>${tienePlata ? `<strong>${pesos(b.tuPlata)}</strong>` : ''}</div>
+        <ul class="lista cuentas-disponible">${b.cuentas.map(filaCuentaDisponible).join('')}</ul>
+        ${tienePlata && tieneCupo ? `<p class="nota">Además, ${pesos(b.cupoDisponible)} de cupo disponible en tarjetas.</p>` : ''}
+      </section>`;
+    }).join('')}
+    ${r.sinSaldo.length ? `
+      <p class="nota">${r.sinSaldo.length === 1 ? 'Una cuenta no tiene' : `${r.sinSaldo.length} cuentas no tienen`} saldo anotado y no se suma.
+        Anótalo en <a href="#ajustes">Ajustes › Cuentas y tarjetas</a>.</p>` : ''}
+    <p class="nota">Para mover plata entre cuentas o pagar la tarjeta, usa Agregar › Traspaso.</p>`;
 }
 
 // ---------- Vista del mes ----------
@@ -461,7 +526,8 @@ export function dibujarResumen() {
   const datos = obtener();
   const vacia = !datos.categorias.length && !datos.ingresos.length && !datos.fijos.length && !datos.movimientos.length;
   if (vacia) return dibujarMes();
-  return selectorVista() + (vista === 'mes' ? dibujarMes() : dibujarAnio());
+  const vistas = { mes: dibujarMes, anio: dibujarAnio, cuentas: dibujarCuentas };
+  return selectorVista() + vistas[vista]();
 }
 
 export function alMostrarResumen(pantalla) {
@@ -500,8 +566,9 @@ function hojaPagar(fijoId) {
     cuerpo: formularioMovimiento({ tipo: 'gasto', fijoId, monto: fijo.monto, fecha }),
     botones: [{ texto: 'Registrar pago', accion: 'pagar' }],
   }, (accion, form) => {
+    let pago;
     try {
-      agregarMovimiento(datos, leerFormularioMovimiento(form));
+      pago = agregarMovimiento(datos, leerFormularioMovimiento(form));
     } catch (error) {
       errorHoja(error.message);
       return false;
@@ -509,6 +576,7 @@ function hojaPagar(fijoId) {
     if (guardar()) avisar(`Pago de ${fijo.nombre} registrado.`);
     else avisar('No se pudo guardar. Revisa el espacio del teléfono.');
     redibujar();
+    setTimeout(() => ofrecerCubrir(pago), 0);
     return true;
   });
   conectarFormulario(document.querySelector('#hoja form'));
@@ -518,6 +586,7 @@ function hojaPagar(fijoId) {
 export function alTocarResumen(accion, boton) {
   if (accion === 'vista-mes') { vista = 'mes'; redibujar(); }
   if (accion === 'vista-anio') { vista = 'anio'; redibujar(); }
+  if (accion === 'vista-cuentas') { vista = 'cuentas'; redibujar(); }
   if (accion === 'anio-anterior') { estado.mes = sumarMeses(estado.mes, -12); redibujar(); }
   if (accion === 'anio-siguiente') { estado.mes = sumarMeses(estado.mes, 12); redibujar(); }
   if (accion === 'pagar') hojaPagar(boton.dataset.id);

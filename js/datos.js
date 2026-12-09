@@ -22,11 +22,14 @@ export const VERSION_DATOS = 1;
  *   - valores: [{ desde:'AAAA-MM', monto, dia? }]  cambios que rigen desde ese mes en adelante
  *   - ajustes: { 'AAAA-MM': { monto, dia? } }      cambio solo para ese mes
  *   - desde / hasta: mes en que el ítem empieza / deja de existir (hasta = null si sigue vigente)
- * movimientos [{ id, tipo:'gasto'|'ingreso', fecha:'AAAA-MM-DD', monto, detalle,
+ * movimientos [{ id, creado, tipo:'gasto'|'ingreso'|'traspaso', fecha:'AAAA-MM-DD', monto, detalle,
  *                categoriaId | fijoId | ingresoId (o null si es "Otro ingreso"),
- *                cuentaId (opcional: con qué cuenta o tarjeta se pagó o dónde llegó) }]
+ *                cuentaId (opcional: con qué cuenta o tarjeta se pagó o dónde llegó),
+ *                desdeId, haciaId (solo traspasos: de qué cuenta sale y a cuál llega) }]
  * cuentas     [{ id, nombre, tipo:'debito'|'credito'|'efectivo'|'ahorro', banco, ultimos4,
- *                diaCorte, diaPago (solo crédito), archivada }]
+ *                diaCorte, diaPago, cupo (solo crédito), archivada,
+ *                saldoInicial, fechaSaldo, momentoSaldo (opcional: saldo anotado y cuándo;
+ *                en crédito es negativo = lo usado) }]
  * objetivos   [{ id, nombre, meta, inicial, fechaLimite:'AAAA-MM', porcentaje }]
  * tema        'claro' | 'oscuro' — colores elegidos (si viene otro, por ejemplo 'pastel' de Mi Presupuesto, queda 'claro')
  */

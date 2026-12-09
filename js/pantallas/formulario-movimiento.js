@@ -5,8 +5,10 @@
 import { obtener } from '../datos.js';
 import { valorEnMes } from '../plan.js';
 import { campoMonto } from '../ui.js';
-import { hoy, mesDe, leerMonto, escapar, nombreMes } from '../util.js';
-import { TIPOS_CUENTA, ORDEN_TIPOS, cuentasActivas, nombreCuenta, ultimaCuentaUsada } from '../cuentas.js';
+import { hoy, mesDe, leerMonto, escapar, nombreMes, pesos } from '../util.js';
+import {
+  TIPOS_CUENTA, ORDEN_TIPOS, cuentasActivas, nombreCuenta, ultimaCuentaUsada, estadoCuenta,
+} from '../cuentas.js';
 
 function chip(valor, texto, color, elegido, monto) {
   return `
@@ -80,11 +82,19 @@ function opciones(tipo, mes, elegido) {
 
 const textoCuenta = (tipo) => (tipo === 'ingreso' ? '¿Dónde lo recibiste?' : '¿Con qué pagaste?');
 
+/** Texto chico bajo el nombre de la cuenta: tipo y, si se conoce, cuánto tiene disponible. */
+function detalleChip(datos, c) {
+  if (c.archivada) return `${TIPOS_CUENTA[c.tipo].nombre} · archivada`;
+  const { disponible } = estadoCuenta(datos, c, hoy());
+  if (disponible === null) return TIPOS_CUENTA[c.tipo].nombre;
+  return `${TIPOS_CUENTA[c.tipo].nombre} · ${c.tipo === 'credito' ? 'cupo ' : ''}${pesos(disponible)}`;
+}
+
 /**
- * Botones para elegir la cuenta o tarjeta.
+ * Botones para elegir una cuenta o tarjeta. `campo`: 'cuenta', 'desde' o 'hacia'.
  * `permitirSin`: al editar un movimiento antiguo que no tenía cuenta, se puede dejar así.
  */
-function opcionesCuenta(elegida, permitirSin) {
+function opcionesCuenta(elegida, permitirSin, campo = 'cuenta') {
   const datos = obtener();
   const activas = cuentasActivas(datos).sort((a, b) =>
     ORDEN_TIPOS.indexOf(a.tipo) - ORDEN_TIPOS.indexOf(b.tipo) || a.nombre.localeCompare(b.nombre, 'es'));
@@ -93,8 +103,8 @@ function opcionesCuenta(elegida, permitirSin) {
   }
   const botonCuenta = (c) => `
     <label class="chip gris chip-cuenta">
-      <input type="radio" name="cuenta" value="${c.id}" ${c.id === elegida ? 'checked' : ''}>
-      <span>${escapar(nombreCuenta(c))}<small>${TIPOS_CUENTA[c.tipo].nombre}${c.archivada ? ' · archivada' : ''}</small></span>
+      <input type="radio" name="${campo}" value="${c.id}" ${c.id === elegida ? 'checked' : ''}>
+      <span>${escapar(nombreCuenta(c))}<small>${detalleChip(datos, c)}</small></span>
     </label>`;
   // Una cuenta archivada se muestra solo si este movimiento ya la usa
   const archivada = datos.cuentas.find((c) => c.id === elegida && c.archivada);
@@ -104,10 +114,32 @@ function opcionesCuenta(elegida, permitirSin) {
       ${archivada ? botonCuenta(archivada) : ''}
       ${permitirSin ? `
         <label class="chip gris chip-cuenta">
-          <input type="radio" name="cuenta" value="-" ${elegida ? '' : 'checked'}>
+          <input type="radio" name="${campo}" value="-" ${elegida ? '' : 'checked'}>
           <span>Sin cuenta</span>
         </label>` : ''}
     </div>`;
+}
+
+/** Campos de un traspaso: de qué cuenta sale la plata y a cuál llega. */
+function camposTraspaso(m) {
+  const datos = obtener();
+  const usadas = [m.desdeId, m.haciaId].filter(Boolean);
+  const cuantas = new Set([...cuentasActivas(datos).map((c) => c.id), ...usadas]).size;
+  if (cuantas < 2) {
+    return `<p class="suave">Para mover plata entre cuentas necesitas al menos dos.
+      <a href="#ajustes">Agrégalas en Ajustes</a>.</p>`;
+  }
+  return `
+    <div class="campo">
+      <label>¿De dónde sale la plata?</label>
+      ${opcionesCuenta(m.desdeId || '', false, 'desde')}
+    </div>
+    <div class="campo">
+      <label>¿A dónde llega?</label>
+      ${opcionesCuenta(m.haciaId || '', false, 'hacia')}
+    </div>
+    <p class="suave chica">Un traspaso no es gasto ni ingreso: solo mueve plata entre tus cuentas.
+      Para pagar la tarjeta de crédito, elige tu cuenta y luego la tarjeta.</p>`;
 }
 
 /** HTML del formulario. `m` es el movimiento a editar (o datos iniciales). */
@@ -115,22 +147,28 @@ export function formularioMovimiento(m = {}) {
   const tipo = m.tipo || 'gasto';
   const fecha = m.fecha || hoy();
   // Movimiento guardado: su cuenta (o ninguna). Nuevo: la última cuenta usada.
-  const cuenta = m.id ? (m.cuentaId || '') : ultimaCuentaUsada(obtener(), tipo);
-  const permitirSin = Boolean(m.id && !m.cuentaId);
+  const traspaso = tipo === 'traspaso';
+  const tipoBase = traspaso ? 'gasto' : tipo; // lo que se muestra si se cambia a gasto o ingreso
+  const cuenta = m.id ? (m.cuentaId || '') : ultimaCuentaUsada(obtener(), tipoBase);
+  const permitirSin = Boolean(m.id && !m.cuentaId && !traspaso);
+  const opcionTipo = (valor, texto) =>
+    `<label><input type="radio" name="tipo" value="${valor}" ${tipo === valor ? 'checked' : ''}><span>${texto}</span></label>`;
   return `
-    <div class="segmentado" role="radiogroup" aria-label="Tipo de movimiento">
-      <label><input type="radio" name="tipo" value="gasto" ${tipo === 'gasto' ? 'checked' : ''}><span>Gasto</span></label>
-      <label><input type="radio" name="tipo" value="ingreso" ${tipo === 'ingreso' ? 'checked' : ''}><span>Ingreso</span></label>
+    <div class="segmentado tres" role="radiogroup" aria-label="Tipo de movimiento">
+      ${opcionTipo('gasto', 'Gasto')}${opcionTipo('ingreso', 'Ingreso')}${opcionTipo('traspaso', 'Traspaso')}
     </div>
     <div class="monto-grande">${campoMonto('monto', 'Monto', m.monto || 0)}</div>
-    <div class="campo">
-      <label>${tipo === 'ingreso' ? '¿Qué ingreso es?' : '¿En qué gastaste?'}</label>
-      <div class="opciones">${opciones(tipo, mesDe(fecha), destinoDe(m))}</div>
+    <div class="solo-movimiento" ${traspaso ? 'hidden' : ''}>
+      <div class="campo">
+        <label>${tipoBase === 'ingreso' ? '¿Qué ingreso es?' : '¿En qué gastaste?'}</label>
+        <div class="opciones">${opciones(tipoBase, mesDe(fecha), destinoDe(m))}</div>
+      </div>
+      <div class="campo campo-cuenta" data-permitir-sin="${permitirSin}">
+        <label>${textoCuenta(tipoBase)}</label>
+        <div class="opciones-cuenta">${opcionesCuenta(cuenta, permitirSin)}</div>
+      </div>
     </div>
-    <div class="campo campo-cuenta" data-permitir-sin="${permitirSin}">
-      <label>${textoCuenta(tipo)}</label>
-      <div class="opciones-cuenta">${opcionesCuenta(cuenta, permitirSin)}</div>
-    </div>
+    <div class="solo-traspaso" ${traspaso ? '' : 'hidden'}>${camposTraspaso(m)}</div>
     <div class="campo">
       <label for="campo-fecha">Fecha</label>
       <input id="campo-fecha" name="fecha" type="date" value="${fecha}" required>
@@ -148,8 +186,15 @@ export function conectarFormulario(form) {
   form.addEventListener('change', (evento) => {
     borrarError();
     const campo = evento.target;
+    if (campo.name === 'tipo') {
+      const traspaso = campo.value === 'traspaso';
+      form.querySelector('.solo-movimiento').hidden = traspaso;
+      form.querySelector('.solo-traspaso').hidden = !traspaso;
+      if (traspaso) return;
+    }
     if (campo.name === 'tipo' || campo.name === 'fecha') {
       const tipo = form.querySelector('[name=tipo]:checked').value;
+      if (tipo === 'traspaso') return;
       const elegido = form.querySelector('[name=destino]:checked')?.value || '';
       const mes = mesDe(form.fecha.value || hoy());
       form.querySelector('.opciones').innerHTML = opciones(tipo, mes, elegido);
@@ -182,6 +227,12 @@ export function leerFormularioMovimiento(form) {
     monto: leerMonto(form.monto.value),
     detalle: form.detalle.value,
   };
+  if (tipo === 'traspaso') {
+    if (!form.querySelector('[name=desde]')) throw new Error('Para un traspaso necesitas al menos dos cuentas (agrégalas en Ajustes).');
+    campos.desdeId = form.querySelector('[name=desde]:checked')?.value || '';
+    campos.haciaId = form.querySelector('[name=hacia]:checked')?.value || '';
+    return campos;
+  }
   const cuenta = form.querySelector('[name=cuenta]:checked')?.value || '';
   const hayCuentas = form.querySelector('[name=cuenta]');
   if (hayCuentas && !cuenta) {
