@@ -11,6 +11,9 @@
 //   inicio (los negativos restan). El mes en curso es provisional.
 // - Cada objetivo = ahorro inicial + max(0, ahorro confirmado) × su porcentaje.
 //   Los porcentajes deben sumar 100%.
+// - Plan vs real: lo planeado es lo de Ajustes (ingresos esperados, gastos fijos
+//   y presupuestos de categorías); lo real es lo registrado en Movimientos.
+//   Ahorro planeado = ingresos esperados − (fijos + presupuestos).
 // ============================================================
 
 import { mesDe, sumarMeses, diasDelMes } from './util.js';
@@ -157,6 +160,29 @@ export function gastoPorAsignacion(r) {
     .map((i) => ({ ...i, parte: r.gastos > 0 ? Math.round((i.monto / r.gastos) * 100) : 0 }));
 }
 
+/**
+ * Plan vs real de un mes, a partir del resumen del mes.
+ * Cada fila dice si lo real quedó 'mejor', 'peor' o 'igual' que lo planeado:
+ * en ingresos y ahorro, más es mejor; en gastos, menos es mejor.
+ */
+export function planVsReal(r) {
+  const gastoPlan = r.fijosPlaneados + r.presupuestado;
+  const filas = [
+    { id: 'ingresos', nombre: 'Ingresos', tipo: 'ingreso', plan: r.ingresosEsperados, real: r.ingresos },
+    { id: 'fijos', nombre: 'Gastos fijos', tipo: 'gasto', plan: r.fijosPlaneados, real: r.gastosFijos },
+    { id: 'variables', nombre: 'Categorías', tipo: 'gasto', plan: r.presupuestado, real: r.gastosVariables },
+    { id: 'gastos', nombre: 'Total de gastos', tipo: 'gasto', plan: gastoPlan, real: r.gastos },
+    { id: 'ahorro', nombre: 'Ahorro', tipo: 'ahorro', plan: r.ingresosEsperados - gastoPlan, real: r.ahorro },
+  ];
+  return filas.map((f) => {
+    const diferencia = f.real - f.plan;
+    const masEsMejor = f.tipo !== 'gasto';
+    let estado = 'igual';
+    if (diferencia !== 0) estado = (diferencia > 0) === masEsMejor ? 'mejor' : 'peor';
+    return { ...f, diferencia, estado };
+  });
+}
+
 /** Ingresos, gastos y ahorro de cada mes de un año, más los totales. */
 export function vistaAnual(datos, anio, hoy) {
   const mesHoy = mesDe(hoy);
@@ -164,12 +190,14 @@ export function vistaAnual(datos, anio, hoy) {
   for (let n = 1; n <= 12; n += 1) {
     const mes = `${anio}-${String(n).padStart(2, '0')}`;
     const t = totalesDelMes(datos, mes);
+    const plan = planDelMes(datos, mes);
     meses.push({
       mes,
       ingresos: t.ingresos,
       gastos: t.gastos,
       ahorro: t.ahorro,
-      meta: planDelMes(datos, mes).metaAhorro,
+      meta: plan.metaAhorro,
+      gastoPlan: sumar(plan.fijos) + sumar(plan.categorias),
       situacion: mes < mesHoy ? 'terminado' : mes === mesHoy ? 'en curso' : 'futuro',
     });
   }
@@ -179,6 +207,8 @@ export function vistaAnual(datos, anio, hoy) {
     gastos: sumar(meses, 'gastos'),
     ahorro: sumar(meses, 'ahorro'),
     meta: sumar(meses, 'meta'),
+    // Para comparar plan vs real solo cuentan los meses que ya empezaron
+    gastoPlanHastaHoy: sumar(meses.filter((m) => m.situacion !== 'futuro'), 'gastoPlan'),
   };
 }
 

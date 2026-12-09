@@ -4,7 +4,7 @@
 // ============================================================
 
 import { obtener, guardar } from '../datos.js';
-import { resumenDelMes, ahorroConfirmado, vistaAnual, gastoPorAsignacion } from '../calculos.js';
+import { resumenDelMes, ahorroConfirmado, vistaAnual, gastoPorAsignacion, planVsReal } from '../calculos.js';
 import { agregarMovimiento } from '../movimientos.js';
 import { estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar } from '../ui.js';
 import {
@@ -97,6 +97,63 @@ function tarjetaCategorias(r) {
     </section>`;
 }
 
+// ---------- Plan vs real ----------
+
+// Frase que explica la diferencia, según si el mes ya terminó.
+function fraseDiferencia(f, terminado) {
+  const monto = pesos(Math.abs(f.diferencia));
+  if (f.diferencia === 0) return f.plan === 0 ? 'Sin plan para este mes' : 'Justo lo planeado';
+  if (f.tipo === 'ingreso') {
+    if (f.diferencia > 0) return `Recibiste ${monto} más de lo esperado`;
+    return terminado ? `Recibiste ${monto} menos de lo esperado` : `Faltan ${monto} por recibir`;
+  }
+  if (f.tipo === 'gasto') {
+    if (f.diferencia > 0) return `Te pasaste del plan por ${monto}`;
+    return terminado ? `Gastaste ${monto} menos de lo planeado` : `Llevas ${monto} menos de lo planeado`;
+  }
+  return f.diferencia > 0 ? `${monto} más de lo planeado` : `${monto} menos de lo planeado`;
+}
+
+// Barra tipo "bala": lo real (relleno) y una marca donde está lo planeado.
+function barraPlan(f) {
+  if (f.tipo === 'ahorro' || (f.plan <= 0 && f.real <= 0)) return '';
+  const tope = Math.max(f.plan, f.real);
+  const real = Math.round((Math.max(0, f.real) / tope) * 100);
+  const plan = Math.round((f.plan / tope) * 100);
+  return `
+    <div class="barra-plan ${f.estado === 'peor' && f.tipo === 'gasto' ? 'sobre' : ''}" aria-hidden="true">
+      <span class="real" style="width:${real}%"></span>
+      ${f.plan > 0 ? `<i class="marca-plan" style="left:${plan}%"></i>` : ''}
+    </div>`;
+}
+
+function tarjetaPlanVsReal(r) {
+  const filas = planVsReal(r);
+  if (filas.every((f) => f.plan === 0)) return '';
+  const terminado = r.situacion === 'terminado';
+  const SIMBOLO = { mejor: '✓', peor: '!', igual: '=' };
+  return `
+    <section class="tarjeta">
+      <div class="fila">
+        <h2>Plan vs real</h2>
+        ${r.provisional ? '<span class="estado pendiente">Provisional</span>' : ''}
+      </div>
+      <p class="nota sin-margen">Lo que planeaste en Ajustes contra lo que registraste.${r.situacion === 'en curso' ? ' El mes no ha terminado: lo real todavía puede cambiar.' : ''}</p>
+      <ul class="lista plan-real">
+        ${filas.map((f) => `
+          <li class="${f.id === 'gastos' || f.id === 'ahorro' ? 'destacada' : ''}" role="group" aria-label="${f.nombre}: planeado ${pesos(f.plan)}, real ${pesos(f.real)}. ${fraseDiferencia(f, terminado)}">
+            <div class="fila">
+              <strong>${f.nombre}</strong>
+              <span class="cifras"><small class="suave">Plan</small> ${pesos(f.plan)} <small class="suave">· Real</small> <strong>${pesos(f.real)}</strong></span>
+            </div>
+            ${barraPlan(f)}
+            <div class="diferencia ${f.estado}"><b aria-hidden="true">${SIMBOLO[f.estado]}</b> ${fraseDiferencia(f, terminado)}</div>
+          </li>`).join('')}
+      </ul>
+      <div class="leyenda"><span><i class="muestra real-plan"></i>Real</span><span><i class="muestra meta"></i>Planeado</span></div>
+    </section>`;
+}
+
 // Gráfico de barras horizontales: cuánto se fue a cada asignación, de mayor a menor.
 function tarjetaEnQueGastaste(r) {
   const items = gastoPorAsignacion(r);
@@ -176,6 +233,7 @@ function dibujarMes() {
       ${alertas}
       ${tarjetaPuedesGastar(r)}
       ${tarjetaAhorro(r, confirmado)}
+      ${tarjetaPlanVsReal(r)}
       ${tarjetaCategorias(r)}
       ${tarjetaFijos(r)}
       ${tarjetaEnQueGastaste(r)}`}`;
@@ -244,6 +302,70 @@ function grafico(anual) {
     </div>`;
 }
 
+// Barras = gasto real de cada mes; marca = gasto planeado.
+function graficoPlanAnual(anual) {
+  const ancho = 340;
+  const alto = 170;
+  const izq = 50;
+  const abajo = 22;
+  const arriba = 8;
+  const max = Math.max(1, ...anual.meses.map((m) => Math.max(m.gastoPlan, m.situacion === 'futuro' ? 0 : m.gastos)));
+  const altoPlot = alto - arriba - abajo;
+  const y = (v) => arriba + ((max - v) / max) * altoPlot;
+  const paso = (ancho - izq) / 12;
+  const anchoBarra = Math.min(16, paso - 6);
+  const lineas = [max, 0].map((v) => `
+    <line x1="${izq}" x2="${ancho}" y1="${y(v)}" y2="${y(v)}" class="${v === 0 ? 'eje' : 'guia'}"/>
+    <text x="${izq - 6}" y="${y(v) + 4}" text-anchor="end" class="texto-eje">${pesosCorto(v)}</text>`).join('');
+  const barras = anual.meses.map((m, i) => {
+    const centro = izq + paso * i + paso / 2;
+    const x = centro - anchoBarra / 2;
+    const sobre = m.situacion !== 'futuro' && m.gastoPlan > 0 && m.gastos > m.gastoPlan;
+    let barra = '';
+    if (m.situacion !== 'futuro' && m.gastos > 0) {
+      const y0 = y(0);
+      const y1 = y(m.gastos);
+      const r = Math.min(4, y0 - y1, anchoBarra / 2);
+      const d = `M${x},${y0} V${y1 + r} Q${x},${y1} ${x + r},${y1} H${x + anchoBarra - r} Q${x + anchoBarra},${y1} ${x + anchoBarra},${y1 + r} V${y0} Z`;
+      barra = `<path d="${d}" class="barra-gasto ${sobre ? 'sobre' : ''} ${m.situacion === 'en curso' ? 'provisional' : ''}"/>`;
+    }
+    const marca = m.gastoPlan > 0
+      ? `<line x1="${centro - paso / 2 + 3}" x2="${centro + paso / 2 - 3}" y1="${y(m.gastoPlan)}" y2="${y(m.gastoPlan)}" class="marca-meta"/>`
+      : '';
+    const real = m.situacion === 'futuro' ? 'sin datos aún' : `gastaste ${pesos(m.gastos)}${m.situacion === 'en curso' ? ' (provisional)' : ''}`;
+    const descripcion = `${nombreMes(m.mes)}: ${real}${m.gastoPlan > 0 ? `, planeado ${pesos(m.gastoPlan)}${sobre ? ' (sobre el plan)' : ''}` : ''}`;
+    return `
+      <g class="mes-grafico" tabindex="0" role="img" aria-label="${descripcion}" data-texto="${descripcion}">
+        <rect x="${centro - paso / 2}" y="0" width="${paso}" height="${alto}" class="zona-toque"/>
+        ${barra}${marca}
+        <text x="${centro}" y="${alto - 6}" text-anchor="middle" class="texto-eje ${m.situacion === 'en curso' ? 'actual' : ''}">${nombreMesCorto(m.mes).charAt(0).toUpperCase()}</text>
+      </g>`;
+  }).join('');
+  return `
+    <div class="grafico">
+      <svg viewBox="0 0 ${ancho} ${alto}" role="group" aria-label="Gasto planeado vs real por mes">${lineas}${barras}</svg>
+      <div class="globo" role="status" aria-live="polite"></div>
+    </div>
+    <div class="leyenda">
+      <span><i class="muestra gasto"></i>Dentro del plan</span>
+      <span><i class="muestra gasto sobre"></i>Sobre el plan</span>
+      <span><i class="muestra meta"></i>Planeado</span>
+    </div>`;
+}
+
+function tarjetaPlanAnual(anual) {
+  if (!anual.meses.some((m) => m.gastoPlan > 0)) return '';
+  const real = anual.meses.filter((m) => m.situacion !== 'futuro').reduce((s, m) => s + m.gastos, 0);
+  const dif = real - anual.gastoPlanHastaHoy;
+  const sobre = anual.meses.filter((m) => m.situacion !== 'futuro' && m.gastoPlan > 0 && m.gastos > m.gastoPlan).length;
+  return `
+    <section class="tarjeta">
+      <h2>Gasto planeado vs real</h2>
+      <p class="nota sin-margen">Hasta hoy gastaste ${pesos(real)} de ${pesos(anual.gastoPlanHastaHoy)} planeados${dif > 0 ? `: <strong>${pesos(dif)} sobre el plan</strong>` : dif < 0 ? `: ${pesos(-dif)} menos` : ''}. ${sobre ? `${sobre === 1 ? 'Un mes quedó' : `${sobre} meses quedaron`} sobre el plan.` : ''}</p>
+      ${graficoPlanAnual(anual)}
+    </section>`;
+}
+
 function dibujarAnio() {
   const datos = obtener();
   const anio = Number(estado.mes.slice(0, 4));
@@ -273,6 +395,8 @@ function dibujarAnio() {
       <h2>Ahorro por mes</h2>
       ${grafico(anual)}
     </section>
+
+    ${tarjetaPlanAnual(anual)}
 
     <section class="tarjeta">
       <h2>Detalle por mes</h2>
@@ -306,8 +430,10 @@ export function dibujarResumen() {
 
 export function alMostrarResumen(pantalla) {
   // Globo con el detalle de cada mes del gráfico (al tocar o pasar el mouse)
-  const grafico = pantalla.querySelector('.grafico');
-  if (!grafico) return;
+  pantalla.querySelectorAll('.grafico').forEach(conectarGrafico);
+}
+
+function conectarGrafico(grafico) {
   const globo = grafico.querySelector('.globo');
   const mostrarGlobo = (evento) => {
     const grupo = evento.target.closest('.mes-grafico');

@@ -659,3 +659,41 @@ body {
   z-index: 20;
 }
 .aviso.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ---------- Plan vs real ---------- */
+.lista.plan-real li { display: block; padding: 10px 0; }
+.plan-real .fila { gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.plan-real .cifras { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plan-real li.destacada > .fila > strong { font-size: 16px; }
+.barra-plan {
+  position: relative;
+  height: 10px;
+  margin: 7px 0 5px;
+  border-radius: 99px;
+  background: var(--fondo);
+}
+.barra-plan .real {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--acento-fuerte);
+}
+.barra-plan.sobre .real { background: var(--alerta); }
+.barra-plan .marca-plan {
+  position: absolute;
+  top: -4px;
+  width: 3px;
+  height: 18px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--texto);
+}
+.diferencia { font-size: 13px; color: var(--texto-suave); }
+.diferencia b { display: inline-block; width: 1.2em; text-align: center; }
+.diferencia.mejor { color: var(--texto-ingreso); }
+.diferencia.peor { color: var(--alerta); font-weight: 600; }
+.muestra.real-plan, .muestra.gasto { background: var(--acento-fuerte); }
+.muestra.gasto.sobre { background: var(--alerta); }
+.grafico .barra-gasto { fill: var(--acento-fuerte); }
+.grafico .barra-gasto.sobre { fill: var(--alerta); }
+.grafico .barra-gasto.provisional { opacity: 0.55; }

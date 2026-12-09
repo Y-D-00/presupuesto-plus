@@ -13,7 +13,7 @@ import { limpiarMovimiento, movimientosDelMes } from './movimientos.js';
 import { crearRespaldo, leerRespaldo, movimientosACSV } from './respaldo.js';
 import {
   mesesEntre, diasQueQuedan, totalesDelMes, categoriasDelMes, puedoGastar, estadoFijos,
-  ahorroConfirmado, resumenDelMes, vistaAnual, sumaPorcentajes, progresoObjetivos, gastoPorAsignacion,
+  ahorroConfirmado, resumenDelMes, vistaAnual, sumaPorcentajes, progresoObjetivos, gastoPorAsignacion, planVsReal,
 } from './calculos.js';
 
 // ---------- Mini herramienta de pruebas ----------
@@ -317,6 +317,34 @@ prueba('Gráfico: lo de categorías eliminadas aparece como "Otros"', () => {
   const g = gastoPorAsignacion(resumenDelMes(d, '2026-12', HOY));
   igual(g[g.length - 1], { nombre: 'Otros', monto: 7000, tipo: 'otro', parte: 4 });
   igual(g.reduce((s, i) => s + i.monto, 0), 187000);
+});
+
+grupo('Plan vs real');
+prueba('Diciembre: lo planeado contra lo registrado', () => {
+  const g = Object.fromEntries(planVsReal(resumenDelMes(ejemplo(), '2026-12', HOY)).map((f) => [f.id, [f.plan, f.real, f.diferencia, f.estado]]));
+  // Plan: ingresos 1.000.000; fijos 430.000; categorías 350.000 → gastos 780.000; ahorro 220.000
+  igual(g.ingresos, [1000000, 1000000, 0, 'igual']);
+  igual(g.fijos, [430000, 0, -430000, 'mejor']);
+  igual(g.variables, [350000, 180000, -170000, 'mejor']);
+  igual(g.gastos, [780000, 180000, -600000, 'mejor']);
+  igual(g.ahorro, [220000, 820000, 600000, 'mejor']);
+});
+prueba('Gastar más de lo planeado o recibir menos es "peor"', () => {
+  const g = Object.fromEntries(planVsReal(resumenDelMes(ejemplo(), '2026-11', HOY)).map((f) => [f.id, [f.real, f.diferencia, f.estado]]));
+  // Noviembre: llegaron 500.000 de 1.000.000; categorías 150.000 de 350.000; fijos 400.000 de 430.000
+  igual(g.ingresos, [500000, -500000, 'peor']);
+  igual(g.ahorro, [-50000, -270000, 'peor']);
+  const d = ejemplo();
+  d.movimientos.push(mov('gasto', '2026-11-20', 250000, { categoriaId: 'super' }));
+  const v = Object.fromEntries(planVsReal(resumenDelMes(d, '2026-11', HOY)).map((f) => [f.id, [f.real, f.diferencia, f.estado]]));
+  igual(v.variables, [400000, 50000, 'peor']);
+});
+prueba('Vista anual: gasto planeado por mes y hasta hoy', () => {
+  const v = vistaAnual(ejemplo(), 2026, HOY);
+  igual([v.meses[8].gastoPlan, v.meses[9].gastoPlan, v.meses[11].gastoPlan], [0, 780000, 780000]);
+  // Octubre a diciembre ya empezaron (3 meses × 780.000); el plan rige desde octubre
+  igual(v.gastoPlanHastaHoy, 2340000);
+  igual(vistaAnual(ejemplo(), 2027, HOY).gastoPlanHastaHoy, 0);
 });
 
 grupo('Plan mensual (cambios por mes)');
