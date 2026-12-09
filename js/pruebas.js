@@ -1,0 +1,413 @@
+// ============================================================
+// Pruebas de las reglas de cálculo.
+// Se ejecutan abriendo pruebas.html. Usan datos de EJEMPLO
+// inventados para la prueba; no leen ni tocan tus datos reales.
+// ============================================================
+
+import { datosVacios, adaptar, VERSION_DATOS } from './datos.js';
+import { pesos, leerMonto, sumarMeses, diasDelMes } from './util.js';
+import {
+  valorEnMes, planDelMes, cambiarDesde, cambiarSoloMes, quitarCambioMes, eliminarDesde, agregarItem,
+} from './plan.js';
+import { limpiarMovimiento, movimientosDelMes } from './movimientos.js';
+import { crearRespaldo, leerRespaldo, movimientosACSV } from './respaldo.js';
+import {
+  mesesEntre, diasQueQuedan, totalesDelMes, categoriasDelMes, puedoGastar, estadoFijos,
+  ahorroConfirmado, resumenDelMes, vistaAnual, sumaPorcentajes, progresoObjetivos, gastoPorAsignacion,
+} from './calculos.js';
+
+// ---------- Mini herramienta de pruebas ----------
+
+const resultados = [];
+let grupoActual = '';
+
+function grupo(nombre) { grupoActual = nombre; }
+
+function prueba(nombre, fn) {
+  try {
+    fn();
+    resultados.push({ grupo: grupoActual, nombre, ok: true });
+  } catch (error) {
+    resultados.push({ grupo: grupoActual, nombre, ok: false, error: error.message });
+  }
+}
+
+function igual(obtenido, esperado, texto = '') {
+  const a = JSON.stringify(obtenido);
+  const b = JSON.stringify(esperado);
+  if (a !== b) throw new Error(`${texto ? texto + ': ' : ''}se esperaba ${b} y se obtuvo ${a}`);
+}
+
+function lanzaError(fn, parteDelMensaje) {
+  try { fn(); } catch (error) {
+    if (!error.message.includes(parteDelMensaje)) throw new Error(`mensaje inesperado: "${error.message}"`);
+    return;
+  }
+  throw new Error('se esperaba un error y no hubo');
+}
+
+// ---------- Datos de ejemplo ----------
+
+const item = (id, nombre, monto, extra = {}) => ({
+  id, nombre, desde: '2026-10', hasta: null,
+  valores: [{ desde: '2026-10', monto, ...extra }], ajustes: {},
+});
+
+let contador = 0;
+const mov = (tipo, fecha, monto, extra = {}) => ({
+  id: `m${++contador}`, creado: contador, tipo, fecha, monto, detalle: '', ...extra,
+});
+
+/**
+ * Ejemplo: sueldo $1.000.000; arriendo $400.000 (día 5) y luz $30.000 (día 20);
+ * categorías: supermercado $200.000, salidas $100.000, transporte $50.000.
+ * "Hoy" en las pruebas es el 7 de diciembre de 2026.
+ */
+function ejemplo() {
+  const d = datosVacios();
+  d.mesInicio = '2026-10';
+  d.ingresos = [item('sueldo', 'Sueldo', 1000000)];
+  d.fijos = [item('arriendo', 'Arriendo', 400000, { dia: 5 }), item('luz', 'Luz', 30000, { dia: 20 })];
+  d.categorias = [
+    item('super', 'Supermercado', 200000),
+    item('salidas', 'Salidas', 100000),
+    item('transporte', 'Transporte', 50000),
+  ];
+  d.movimientos = [
+    // Septiembre (antes del mes de inicio: no cuenta para el ahorro confirmado)
+    mov('ingreso', '2026-09-01', 999999, { ingresoId: 'sueldo' }),
+    // Octubre: ahorro +300.000
+    mov('ingreso', '2026-10-01', 1000000, { ingresoId: 'sueldo' }),
+    mov('gasto', '2026-10-05', 400000, { fijoId: 'arriendo' }),
+    mov('gasto', '2026-10-10', 300000, { categoriaId: 'super' }),
+    // Noviembre: ahorro −50.000
+    mov('ingreso', '2026-11-01', 500000, { ingresoId: null }),
+    mov('gasto', '2026-11-05', 400000, { fijoId: 'arriendo' }),
+    mov('gasto', '2026-11-12', 150000, { categoriaId: 'salidas' }),
+    // Diciembre (mes en curso)
+    mov('ingreso', '2026-12-01', 1000000, { ingresoId: 'sueldo' }),
+    mov('gasto', '2026-12-02', 50000, { categoriaId: 'super' }),
+    mov('gasto', '2026-12-03', 130000, { categoriaId: 'salidas' }), // se pasa por 30.000
+  ];
+  return d;
+}
+
+const HOY = '2026-12-07';
+
+// ---------- Pruebas ----------
+
+grupo('Formato y fechas');
+prueba('Pesos chilenos sin decimales y con puntos', () => {
+  igual(pesos(1234567), '$1.234.567');
+  igual(pesos(0), '$0');
+  igual(pesos(1500.6), '$1.501');
+  igual(pesos(-100000), '−$100.000', 'negativo');
+});
+prueba('Leer montos escritos con puntos o signo $', () => {
+  igual(leerMonto('$ 12.500'), 12500);
+  igual(leerMonto(''), 0);
+});
+prueba('Sumar y restar meses cruzando el año', () => {
+  igual(sumarMeses('2026-12', 1), '2027-01');
+  igual(sumarMeses('2027-01', -1), '2026-12');
+  igual(mesesEntre('2026-12', '2027-04'), 4);
+});
+prueba('Días de cada mes, incluido febrero bisiesto', () => {
+  igual(diasDelMes('2026-12'), 31);
+  igual(diasDelMes('2027-02'), 28);
+  igual(diasDelMes('2028-02'), 29);
+});
+prueba('Días que quedan incluyen hoy', () => {
+  igual(diasQueQuedan('2026-12', HOY), 25, '7 al 31 de diciembre');
+  igual(diasQueQuedan('2026-12', '2026-12-31'), 1, 'último día');
+  igual(diasQueQuedan('2026-11', HOY), 0, 'mes pasado');
+  igual(diasQueQuedan('2027-01', HOY), 31, 'mes futuro');
+});
+
+grupo('Ahorro del mes = ingresos recibidos − todos los gastos');
+prueba('Diciembre: 1.000.000 − (50.000 + 130.000) = 820.000', () => {
+  const t = totalesDelMes(ejemplo(), '2026-12');
+  igual(t.ingresos, 1000000);
+  igual(t.gastos, 180000);
+  igual(t.ahorro, 820000);
+});
+prueba('Los gastos fijos registrados también se restan', () => {
+  igual(totalesDelMes(ejemplo(), '2026-10').ahorro, 300000);
+});
+prueba('El ahorro puede ser negativo', () => {
+  igual(totalesDelMes(ejemplo(), '2026-11').ahorro, -50000);
+});
+prueba('Los ingresos ESPERADOS no cuentan, solo los recibidos', () => {
+  igual(totalesDelMes(ejemplo(), '2027-01').ingresos, 0);
+});
+prueba('Un exceso en una categoría reduce el ahorro', () => {
+  const d = ejemplo();
+  const antes = totalesDelMes(d, '2026-12').ahorro;
+  d.movimientos.push(mov('gasto', '2026-12-04', 10000, { categoriaId: 'salidas' }));
+  igual(totalesDelMes(d, '2026-12').ahorro, antes - 10000);
+});
+
+grupo('Categorías: presupuestado, gastado y restante');
+prueba('Restante y exceso de cada categoría', () => {
+  const c = categoriasDelMes(ejemplo(), '2026-12');
+  igual(c.map((x) => [x.nombre, x.presupuesto, x.gastado, x.restante, x.excedida, x.exceso]), [
+    ['Supermercado', 200000, 50000, 150000, false, 0],
+    ['Salidas', 100000, 130000, -30000, true, 30000],
+    ['Transporte', 50000, 0, 50000, false, 0],
+  ]);
+});
+prueba('Gastar exactamente el presupuesto no es exceso', () => {
+  const d = ejemplo();
+  d.movimientos.push(mov('gasto', '2026-12-05', 50000, { categoriaId: 'transporte' }));
+  const t = categoriasDelMes(d, '2026-12').find((x) => x.id === 'transporte');
+  igual([t.restante, t.excedida], [0, false]);
+});
+
+grupo('Puedes gastar (total y por día)');
+prueba('Suma solo lo que queda en categorías no excedidas: 150.000 + 50.000', () => {
+  igual(puedoGastar(ejemplo(), '2026-12', HOY).total, 200000);
+});
+prueba('El exceso de una categoría NO descuenta de las otras', () => {
+  const d = ejemplo();
+  d.movimientos.push(mov('gasto', '2026-12-06', 500000, { categoriaId: 'salidas' }));
+  igual(puedoGastar(d, '2026-12', HOY).total, 200000);
+});
+prueba('Los gastos fijos no cambian cuánto puedes gastar', () => {
+  const d = ejemplo();
+  d.movimientos.push(mov('gasto', '2026-12-05', 400000, { fijoId: 'arriendo' }));
+  igual(puedoGastar(d, '2026-12', HOY).total, 200000);
+});
+prueba('Por día = 200.000 / 25 días = 8.000', () => {
+  igual(puedoGastar(ejemplo(), '2026-12', HOY), { total: 200000, dias: 25, porDia: 8000 });
+});
+prueba('Por día se redondea hacia abajo (sin decimales)', () => {
+  igual(puedoGastar(ejemplo(), '2026-12', '2026-12-29').porDia, Math.floor(200000 / 3));
+});
+prueba('En un mes terminado, por día es 0', () => {
+  igual(puedoGastar(ejemplo(), '2026-11', HOY).porDia, 0);
+});
+
+grupo('Estado de los gastos fijos');
+prueba('Sin pago: atrasado si pasó el día, pendiente si no ha llegado', () => {
+  const f = estadoFijos(ejemplo(), '2026-12', HOY);
+  igual(f.map((x) => [x.nombre, x.estado]), [['Arriendo', 'atrasado'], ['Luz', 'pendiente']]);
+});
+prueba('Con pago registrado en el mes: pagado', () => {
+  const d = ejemplo();
+  d.movimientos.push(mov('gasto', '2026-12-06', 410000, { fijoId: 'arriendo' }));
+  const a = estadoFijos(d, '2026-12', HOY)[0];
+  igual([a.estado, a.pagado], ['pagado', 410000]);
+});
+prueba('El mismo día de pago todavía es pendiente', () => {
+  igual(estadoFijos(ejemplo(), '2026-12', '2026-12-05')[0].estado, 'pendiente');
+});
+prueba('Mes terminado sin pago: atrasado; mes futuro: pendiente', () => {
+  igual(estadoFijos(ejemplo(), '2026-11', HOY)[1].estado, 'atrasado');
+  igual(estadoFijos(ejemplo(), '2027-01', HOY)[0].estado, 'pendiente');
+});
+prueba('Día 31 en febrero se cobra el último día del mes', () => {
+  const d = ejemplo();
+  d.fijos[0].valores[0].dia = 31;
+  igual(estadoFijos(d, '2027-02', HOY)[0].dia, 28);
+});
+
+grupo('Ahorro confirmado (meses terminados)');
+prueba('Octubre (+300.000) + noviembre (−50.000) = 250.000', () => {
+  const a = ahorroConfirmado(ejemplo(), HOY);
+  igual(a.total, 250000);
+  igual(a.meses.map((m) => m.mes), ['2026-10', '2026-11']);
+});
+prueba('El mes en curso no se incluye (es provisional)', () => {
+  const r = resumenDelMes(ejemplo(), '2026-12', HOY);
+  igual([r.situacion, r.provisional], ['en curso', true]);
+  igual(resumenDelMes(ejemplo(), '2026-11', HOY).provisional, false);
+});
+prueba('Los meses antes del mes de inicio no cuentan', () => {
+  const d = ejemplo();
+  d.mesInicio = '2026-11';
+  igual(ahorroConfirmado(d, HOY).total, -50000);
+});
+prueba('Sin mes de inicio, el ahorro confirmado es 0', () => {
+  const d = ejemplo();
+  d.mesInicio = null;
+  igual(ahorroConfirmado(d, HOY).total, 0);
+});
+
+grupo('Objetivos');
+function conObjetivos(d) {
+  d.objetivos = [
+    { id: 'emergencia', nombre: 'Fondo de emergencia', meta: 1000000, inicial: 100000, fechaLimite: '2027-04', porcentaje: 50 },
+    { id: 'viaje', nombre: 'Viaje', meta: 300000, inicial: 0, fechaLimite: '2026-11', porcentaje: 30 },
+    { id: 'compra', nombre: 'Compra grande', meta: 50000, inicial: 10000, fechaLimite: null, porcentaje: 20 },
+  ];
+  return d;
+}
+prueba('Objetivo = inicial + ahorro confirmado × porcentaje', () => {
+  const p = progresoObjetivos(conObjetivos(ejemplo()), HOY);
+  igual(p.objetivos.map((o) => o.actual), [100000 + 125000, 75000, 10000 + 50000]);
+});
+prueba('Si el ahorro confirmado es negativo, solo cuenta el ahorro inicial', () => {
+  const d = conObjetivos(ejemplo());
+  d.mesInicio = '2026-11';
+  const p = progresoObjetivos(d, HOY);
+  igual(p.objetivos.map((o) => o.actual), [100000, 0, 10000]);
+});
+prueba('Los porcentajes deben sumar 100%', () => {
+  const d = conObjetivos(ejemplo());
+  igual(progresoObjetivos(d, HOY).porcentajesOk, true);
+  d.objetivos[2].porcentaje = 10;
+  igual(sumaPorcentajes(d.objetivos), 90);
+  igual(progresoObjetivos(d, HOY).porcentajesOk, false);
+});
+prueba('Cuánto falta al mes: 775.000 / 5 meses (dic a abr) = 155.000', () => {
+  const o = progresoObjetivos(conObjetivos(ejemplo()), HOY).objetivos[0];
+  igual([o.falta, o.mesesRestantes, o.faltaAlMes], [775000, 5, 155000]);
+});
+prueba('Falta al mes se redondea hacia arriba para alcanzar la meta', () => {
+  const d = conObjetivos(ejemplo());
+  d.objetivos[0].fechaLimite = '2027-02'; // 3 meses
+  igual(progresoObjetivos(d, HOY).objetivos[0].faltaAlMes, Math.ceil(775000 / 3));
+});
+prueba('Fecha límite pasada sin llegar a la meta: vencido', () => {
+  const o = progresoObjetivos(conObjetivos(ejemplo()), HOY).objetivos[1];
+  igual([o.vencido, o.mesesRestantes, o.faltaAlMes], [true, 0, 225000]);
+});
+prueba('Meta alcanzada: completado, falta 0 y avance 100%', () => {
+  const o = progresoObjetivos(conObjetivos(ejemplo()), HOY).objetivos[2];
+  igual([o.completado, o.falta, o.avance], [true, 0, 100]);
+});
+
+grupo('Resumen y vista anual');
+prueba('Resumen de diciembre: presupuestado, gastado y alertas', () => {
+  const r = resumenDelMes(ejemplo(), '2026-12', HOY);
+  igual([r.presupuestado, r.gastadoCategorias, r.excedidas.map((c) => c.nombre)],
+    [350000, 180000, ['Salidas']]);
+  igual([r.ingresosEsperados, r.fijosPlaneados], [1000000, 430000]);
+});
+prueba('Gastos de una categoría eliminada siguen restando del ahorro', () => {
+  const d = ejemplo();
+  eliminarDesde(d, 'categorias', 'transporte', '2026-12');
+  d.movimientos.push(mov('gasto', '2026-12-04', 7000, { categoriaId: 'transporte' }));
+  const r = resumenDelMes(d, '2026-12', HOY);
+  igual([r.otrosGastos, r.ahorro], [7000, 813000]);
+});
+prueba('Vista anual 2026: totales del año', () => {
+  const v = vistaAnual(ejemplo(), 2026, HOY);
+  igual(v.meses.length, 12);
+  igual([v.ingresos, v.gastos, v.ahorro], [3499999, 1430000, 2069999]);
+  igual([v.meses[10].situacion, v.meses[11].situacion], ['terminado', 'en curso']);
+});
+
+prueba('Gráfico "¿En qué gastaste?": de mayor a menor, con fijos y porcentajes', () => {
+  const d = ejemplo();
+  d.movimientos.push(mov('gasto', '2026-12-05', 400000, { fijoId: 'arriendo' }));
+  const r = resumenDelMes(d, '2026-12', HOY);
+  const g = gastoPorAsignacion(r);
+  // Total diciembre: 400.000 + 130.000 + 50.000 = 580.000 (sin montos en cero)
+  igual(g.map((i) => [i.nombre, i.monto, i.tipo, i.parte]), [
+    ['Arriendo', 400000, 'fijo', 69],
+    ['Salidas', 130000, 'categoria', 22],
+    ['Supermercado', 50000, 'categoria', 9],
+  ]);
+});
+prueba('Gráfico: lo de categorías eliminadas aparece como "Otros"', () => {
+  const d = ejemplo();
+  eliminarDesde(d, 'categorias', 'transporte', '2026-12');
+  d.movimientos.push(mov('gasto', '2026-12-04', 7000, { categoriaId: 'transporte' }));
+  const g = gastoPorAsignacion(resumenDelMes(d, '2026-12', HOY));
+  igual(g[g.length - 1], { nombre: 'Otros', monto: 7000, tipo: 'otro', parte: 4 });
+  igual(g.reduce((s, i) => s + i.monto, 0), 187000);
+});
+
+grupo('Plan mensual (cambios por mes)');
+prueba('Cambio desde un mes no toca los meses anteriores', () => {
+  const s = item('x', 'X', 100);
+  cambiarDesde(s, { monto: 200 }, '2027-01');
+  igual([valorEnMes(s, '2026-12').monto, valorEnMes(s, '2027-01').monto, valorEnMes(s, '2027-06').monto], [100, 200, 200]);
+});
+prueba('Cambio solo para un mes', () => {
+  const s = item('x', 'X', 100);
+  cambiarSoloMes(s, { monto: 50 }, '2026-11');
+  igual([valorEnMes(s, '2026-11').monto, valorEnMes(s, '2026-11').soloEsteMes, valorEnMes(s, '2026-12').monto], [50, true, 100]);
+  quitarCambioMes(s, '2026-11');
+  igual(valorEnMes(s, '2026-11').monto, 100);
+});
+prueba('Un cambio "desde" en el mismo mes reemplaza el cambio "solo este mes"', () => {
+  const s = item('x', 'X', 100);
+  cambiarSoloMes(s, { monto: 50 }, '2026-12');
+  cambiarDesde(s, { monto: 80 }, '2026-12');
+  igual([valorEnMes(s, '2026-12').monto, valorEnMes(s, '2026-12').soloEsteMes], [80, false]);
+});
+prueba('Eliminar desde un mes conserva los meses anteriores', () => {
+  const d = ejemplo();
+  eliminarDesde(d, 'categorias', 'salidas', '2027-01');
+  igual(planDelMes(d, '2026-12').categorias.length, 3);
+  igual(planDelMes(d, '2027-01').categorias.length, 2);
+});
+prueba('Un ítem nuevo sin movimientos se borra por completo', () => {
+  const d = ejemplo();
+  const nuevo = agregarItem(d, 'categorias', { nombre: 'Nueva', monto: 1 }, '2027-01');
+  eliminarDesde(d, 'categorias', nuevo.id, '2027-01');
+  igual(d.categorias.length, 3);
+});
+
+grupo('Movimientos y respaldo');
+prueba('Un movimiento necesita monto y categoría', () => {
+  lanzaError(() => limpiarMovimiento({ tipo: 'gasto', fecha: HOY, monto: 0, categoriaId: 'super' }), 'monto');
+  lanzaError(() => limpiarMovimiento({ tipo: 'gasto', fecha: HOY, monto: 10 }), 'categoría');
+  igual(limpiarMovimiento({ tipo: 'ingreso', fecha: HOY, monto: 10.4 }).ingresoId, null);
+});
+prueba('Movimientos del mes, del más nuevo al más antiguo', () => {
+  igual(movimientosDelMes(ejemplo(), '2026-12').map((m) => m.fecha), ['2026-12-03', '2026-12-02', '2026-12-01']);
+});
+prueba('El respaldo se recupera idéntico', () => {
+  const d = ejemplo();
+  igual(leerRespaldo(crearRespaldo(d)), d);
+});
+prueba('Se rechaza un archivo que no es respaldo de la app', () => {
+  lanzaError(() => leerRespaldo('{"a":1}'), 'no es un respaldo');
+  lanzaError(() => leerRespaldo('texto'), 'no es un respaldo');
+});
+prueba('Datos sin tema o con el tema Pastel quedan en Claro', () => {
+  const { tema, ...antiguos } = datosVacios();
+  igual(adaptar(antiguos).tema, 'claro');
+  igual(adaptar({ ...datosVacios(), tema: 'pastel' }).tema, 'claro');
+  igual(leerRespaldo(crearRespaldo({ ...datosVacios(), tema: 'oscuro' })).tema, 'oscuro');
+});
+prueba('Acepta un respaldo de Mi Presupuesto (versión sencilla)', () => {
+  const sencillo = JSON.stringify({ app: 'mi-presupuesto', exportado: '2026-12-08', ...ejemplo(), tema: 'pastel' });
+  const d = leerRespaldo(sencillo);
+  igual([d.movimientos.length, d.categorias.length, d.tema], [ejemplo().movimientos.length, 3, 'claro']);
+  igual(JSON.parse(crearRespaldo(d)).app, 'presupuesto-plus');
+  lanzaError(() => leerRespaldo(JSON.stringify({ app: 'otra-app' })), 'no es un respaldo');
+});
+prueba('Datos de una versión futura no se cargan (para no dañarlos)', () => {
+  lanzaError(() => adaptar({ ...datosVacios(), version: VERSION_DATOS + 1 }), 'versión más nueva');
+});
+prueba('CSV con punto y coma, comillas escapadas y tildes', () => {
+  const d = ejemplo();
+  d.movimientos = [mov('gasto', '2026-12-02', 5000, { categoriaId: 'super', detalle: 'Pan; "light"' })];
+  igual(movimientosACSV(d), '﻿Fecha;Tipo;Categoría;Detalle;Monto\r\n2026-12-02;Gasto;Supermercado;"Pan; ""light""";5000\r\n');
+});
+
+// ---------- Mostrar resultados ----------
+
+const fallidas = resultados.filter((r) => !r.ok);
+const caja = document.getElementById('resultados');
+const resumen = document.getElementById('resumen-pruebas');
+resumen.textContent = fallidas.length
+  ? `✗ ${fallidas.length} de ${resultados.length} pruebas fallaron`
+  : `✓ Las ${resultados.length} pruebas pasaron`;
+resumen.className = fallidas.length ? 'alerta' : 'exito';
+
+let html = '';
+let ultimoGrupo = '';
+for (const r of resultados) {
+  if (r.grupo !== ultimoGrupo) {
+    if (ultimoGrupo) html += '</ul></section>';
+    html += `<section class="tarjeta"><h2>${r.grupo}</h2><ul class="lista">`;
+    ultimoGrupo = r.grupo;
+  }
+  html += `<li class="${r.ok ? 'ok' : 'mal'}"><span>${r.ok ? '✓' : '✗'} ${r.nombre}</span>${r.ok ? '' : `<small>${r.error}</small>`}</li>`;
+}
+caja.innerHTML = html + '</ul></section>';

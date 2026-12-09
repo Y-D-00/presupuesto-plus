@@ -1,0 +1,16 @@
+{
+  "name": "Presupuesto+",
+  "short_name": "Presupuesto+",
+  "description": "Presupuesto personal con cuentas, tarjetas y deudas",
+  "lang": "es-CL",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F4F6",
+  "theme_color": "#F3F4F6",
+  "icons": [
+    { "src": "iconos/icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "iconos/icono-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

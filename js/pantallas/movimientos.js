@@ -1,0 +1,109 @@
+// ============================================================
+// Pantalla Movimientos: lista del mes, con opción de editar y borrar.
+// ============================================================
+
+import { obtener, guardar } from '../datos.js';
+import {
+  movimientosDelMes, describirMovimiento, actualizarMovimiento, borrarMovimiento,
+} from '../movimientos.js';
+import { estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar } from '../ui.js';
+import { pesos, nombreMes, escapar, fechaCorta } from '../util.js';
+import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
+
+const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+function nombreDia(fecha) {
+  const [a, m, d] = fecha.split('-').map(Number);
+  return `${DIAS[new Date(a, m - 1, d).getDay()]} ${fechaCorta(fecha)}`;
+}
+
+export function dibujarMovimientos() {
+  const datos = obtener();
+  const lista = movimientosDelMes(datos, estado.mes);
+  const ingresos = lista.filter((m) => m.tipo === 'ingreso').reduce((s, m) => s + m.monto, 0);
+  const gastos = lista.filter((m) => m.tipo === 'gasto').reduce((s, m) => s + m.monto, 0);
+
+  if (!lista.length) {
+    return `${selectorMes()}
+      <section class="tarjeta vacio">
+        <div class="dibujo" aria-hidden="true">${datos.tema === 'pastel' ? '🌷' : '🧾'}</div>
+        <h2>Sin movimientos</h2>
+        <p>Aún no hay ingresos ni gastos en ${nombreMes(estado.mes)}.</p>
+        <a class="boton" href="#agregar">Agregar uno</a>
+      </section>`;
+  }
+
+  // Agrupar por día
+  const grupos = [];
+  for (const m of lista) {
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && ultimo.fecha === m.fecha) ultimo.items.push(m);
+    else grupos.push({ fecha: m.fecha, items: [m] });
+  }
+
+  return `
+    ${selectorMes()}
+    <section class="mini-cifras totales-mes">
+      <div class="durazno"><span class="suave">Ingresos</span><strong>${pesos(ingresos)}</strong></div>
+      <div class="lila"><span class="suave">Gastos</span><strong>${pesos(gastos)}</strong></div>
+    </section>
+    ${grupos.map((g) => `
+      <h3 class="dia">${nombreDia(g.fecha)}</h3>
+      <section class="tarjeta lista-movimientos">
+        <ul class="lista">
+          ${g.items.map((m) => {
+            const { tipo, nombre } = describirMovimiento(datos, m);
+            return `
+            <li>
+              <button type="button" class="fila-boton" data-accion="editar-movimiento" data-id="${m.id}">
+                <span class="icono-tipo ${m.tipo === 'ingreso' ? 'durazno' : m.fijoId ? 'lila' : 'verde'}" aria-hidden="true">${m.tipo === 'ingreso' ? '+' : '−'}</span>
+                <span>
+                  <strong>${escapar(nombre)}</strong>
+                  <small>${tipo}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</small>
+                </span>
+                <span class="monto-fila ${m.tipo}">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
+              </button>
+            </li>`;
+          }).join('')}
+        </ul>
+      </section>`).join('')}`;
+}
+
+function hojaEditar(id) {
+  const datos = obtener();
+  const movimiento = datos.movimientos.find((m) => m.id === id);
+  if (!movimiento) return;
+
+  abrirHoja({
+    titulo: 'Editar movimiento',
+    cuerpo: formularioMovimiento(movimiento),
+    botones: [
+      { texto: 'Guardar cambios', accion: 'guardar' },
+      { texto: 'Borrar movimiento', accion: 'borrar', clase: 'peligro' },
+    ],
+  }, (accion, form) => {
+    if (accion === 'borrar') {
+      if (!window.confirm(`¿Borrar este movimiento de ${pesos(movimiento.monto)}? No se puede deshacer.`)) return false;
+      borrarMovimiento(datos, id);
+      if (guardar()) avisar('Movimiento borrado.');
+      redibujar();
+      return true;
+    }
+    try {
+      actualizarMovimiento(datos, id, leerFormularioMovimiento(form));
+    } catch (error) {
+      errorHoja(error.message);
+      return false;
+    }
+    if (guardar()) avisar('Cambios guardados.');
+    else avisar('No se pudo guardar. Revisa el espacio del teléfono.');
+    redibujar();
+    return true;
+  });
+  conectarFormulario(document.querySelector('#hoja form'));
+  document.activeElement?.blur(); // al editar no se abre el teclado de inmediato
+}
+
+export function alTocarMovimientos(accion, boton) {
+  if (accion === 'editar-movimiento') hojaEditar(boton.dataset.id);
+}

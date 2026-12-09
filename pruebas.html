@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pruebas · Presupuesto+</title>
+  <link rel="stylesheet" href="estilos.css">
+  <style>
+    .pantalla { padding-bottom: 40px; }
+    #resumen-pruebas { font-size: 18px; margin: 0 0 14px; }
+    .exito { background: var(--verde); border-radius: 12px; padding: 12px 14px; font-weight: 700; }
+    .lista li { display: block; padding: 8px 0; font-size: 14px; }
+    .lista li.mal { color: var(--alerta); font-weight: 600; }
+    .lista li small { display: block; font-weight: 400; }
+  </style>
+  <script type="module" src="js/pruebas.js"></script>
+</head>
+<body>
+  <header class="encabezado"><h1>Pruebas</h1></header>
+  <main class="pantalla">
+    <p class="suave">Revisan las reglas de cálculo con datos de ejemplo. No usan tus datos reales.</p>
+    <p id="resumen-pruebas">Ejecutando…</p>
+    <div id="resultados"></div>
+  </main>
+</body>
+</html>

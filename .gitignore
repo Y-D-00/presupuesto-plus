@@ -1,0 +1,7 @@
+# Herramientas de la vista previa en el computador (no son parte de la app)
+.claude/
+
+# Archivos del sistema
+Thumbs.db
+desktop.ini
+.DS_Store

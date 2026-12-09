@@ -1,0 +1,82 @@
+// ============================================================
+// Respaldo: exportar e importar todos tus datos, y exportar
+// los movimientos a CSV (para abrir en Excel o Numbers).
+// ============================================================
+
+import { adaptar } from './datos.js';
+import { hoy } from './util.js';
+import { describirMovimiento } from './movimientos.js';
+
+const MARCA = 'presupuesto-plus';
+// También acepta respaldos de la versión sencilla, para traer tus datos.
+const MARCAS_ACEPTADAS = [MARCA, 'mi-presupuesto'];
+
+/** Texto del archivo de respaldo (JSON). */
+export function crearRespaldo(datos) {
+  return JSON.stringify({ app: MARCA, exportado: hoy(), ...datos }, null, 2);
+}
+
+/** Lee un archivo de respaldo y devuelve datos listos para usar (o lanza un error con explicación). */
+export function leerRespaldo(texto) {
+  let contenido;
+  try {
+    contenido = JSON.parse(texto);
+  } catch {
+    throw new Error('El archivo no es un respaldo válido.');
+  }
+  if (!contenido || !MARCAS_ACEPTADAS.includes(contenido.app)) {
+    throw new Error('Este archivo no es un respaldo de Presupuesto+ ni de Mi Presupuesto.');
+  }
+  const { app, exportado, ...datos } = contenido;
+  const resultado = adaptar(datos);
+  for (const lista of ['ingresos', 'fijos', 'categorias', 'movimientos', 'objetivos']) {
+    if (!Array.isArray(resultado[lista])) throw new Error('El respaldo está incompleto o dañado.');
+  }
+  return resultado;
+}
+
+function celda(valor) {
+  const texto = String(valor ?? '');
+  return /[;"\n\r]/.test(texto) ? `"${texto.replace(/"/g, '""')}"` : texto;
+}
+
+/** Texto CSV con todos los movimientos, separados por punto y coma. */
+export function movimientosACSV(datos) {
+  const filas = [['Fecha', 'Tipo', 'Categoría', 'Detalle', 'Monto']];
+  const ordenados = [...datos.movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  for (const m of ordenados) {
+    const { tipo, nombre } = describirMovimiento(datos, m);
+    filas.push([m.fecha, tipo, nombre, m.detalle || '', Math.round(m.monto)]);
+  }
+  // El carácter inicial (BOM) hace que Excel muestre bien los tildes y la ñ.
+  return '﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n') + '\r\n';
+}
+
+function esIPhone() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+/**
+ * Entrega un archivo a la persona.
+ * En iPhone abre el menú "Compartir" (desde ahí: "Guardar en Archivos").
+ * En el computador lo descarga.
+ */
+export async function entregarArchivo(nombre, texto, tipo) {
+  const archivo = new File([texto], nombre, { type: tipo });
+  if (esIPhone() && navigator.canShare && navigator.canShare({ files: [archivo] })) {
+    try {
+      await navigator.share({ files: [archivo], title: nombre });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return; // la persona cerró el menú
+    }
+  }
+  const enlace = document.createElement('a');
+  enlace.href = URL.createObjectURL(archivo);
+  enlace.download = nombre;
+  document.body.appendChild(enlace);
+  enlace.click();
+  enlace.remove();
+  setTimeout(() => URL.revokeObjectURL(enlace.href), 10000);
+}
