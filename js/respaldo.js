@@ -83,10 +83,11 @@ function esIPhone() {
  * En iPhone abre el menú "Compartir" (desde ahí: "Guardar en Archivos").
  * En el computador lo descarga.
  */
-export async function entregarArchivo(nombre, contenido, tipo) {
-  // contenido: texto (respaldo, CSV) o bytes (Excel)
+export async function entregarArchivo(nombre, contenido, tipo, { abrirDirecto = false } = {}) {
+  // contenido: texto (respaldo, CSV, calendario) o bytes (Excel)
+  // abrirDirecto: no usar el menú Compartir (el calendario lo abre Safari con "Agregar todo")
   const archivo = new File([contenido], nombre, { type: tipo });
-  if (esIPhone() && navigator.canShare && navigator.canShare({ files: [archivo] })) {
+  if (!abrirDirecto && esIPhone() && navigator.canShare && navigator.canShare({ files: [archivo] })) {
     try {
       await navigator.share({ files: [archivo], title: nombre });
       return;

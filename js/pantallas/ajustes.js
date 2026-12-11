@@ -9,6 +9,7 @@ import {
 } from '../plan.js';
 import { crearRespaldo, leerRespaldo, movimientosACSV, entregarArchivo } from '../respaldo.js';
 import { archivoExcel } from '../exportar.js';
+import { TIENE_VENCIMIENTO, venceCorto, calendarioVencimientos, fechaVencimiento, fechaLarga } from '../alarmas.js';
 import {
   estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar,
   campoTexto, campoMonto, campoDia, leerCampoMonto, cambiarMonedaCampo, campoElegirMoneda,
@@ -24,7 +25,7 @@ import {
   reactivarCuenta, movimientosDeCuenta, estadoCuenta, esDeuda, agregarDeuda, ordenCuentas, cuentasActivas,
 } from '../cuentas.js';
 
-export const VERSION_APP = '1.7';
+export const VERSION_APP = '1.8';
 
 const SECCIONES = {
   ingresos: {
@@ -52,6 +53,7 @@ function detalleCuenta(c) {
     monedaDe(c) !== 'CLP' ? MONEDAS[monedaDe(c)].nombre : '',
     c.banco ? escapar(c.banco) : '',
     c.tipo === 'credito' ? `Corte día ${c.diaCorte} · Pago día ${c.diaPago}` : '',
+    TIENE_VENCIMIENTO.includes(c.tipo) && c.vence ? `Vence ${venceCorto(c.vence)}` : '',
     c.tipo === 'deuda' && c.cuotaMensual ? `Cuota ${dinero(c.cuotaMensual, monedaDe(c))}${c.diaPago ? ` el día ${c.diaPago}` : ''}` : '',
   ].filter(Boolean).join(' · ');
 }
@@ -82,6 +84,28 @@ function filaCuenta(c) {
         ${c.archivada ? '' : cifraCuenta(c)}
       </button>
     </li>`;
+}
+
+/** Vencimiento de tarjetas: lista y botón para llevar los recordatorios al Calendario. */
+function seccionVencimientos(datos) {
+  const tarjetas = cuentasActivas(datos).filter((c) => TIENE_VENCIMIENTO.includes(c.tipo));
+  if (!tarjetas.length) return '';
+  const conFecha = tarjetas.filter((c) => c.vence).sort((a, b) => a.vence.localeCompare(b.vence));
+  const sinFecha = tarjetas.filter((c) => !c.vence);
+  return `
+    <section class="tarjeta">
+      <h2>Vencimiento de tarjetas</h2>
+      <p class="suave">La app te avisa en el Resumen desde 1 mes antes. Para que te suene una alarma aunque la app
+        esté cerrada, agrega los recordatorios a tu Calendario (1 mes, 15 días y 5 días antes, a las 9:00).</p>
+      ${conFecha.length ? `<ul class="lista">${conFecha.map((c) => `
+        <li><button type="button" class="fila-boton" data-accion="editar-cuenta" data-id="${c.id}">
+          <span><strong>${escapar(nombreCuenta(c))}</strong><small>${TIPOS_CUENTA[c.tipo].nombre}</small></span>
+          <span class="chica">Vence ${venceCorto(c.vence)}<br><small class="suave">${fechaLarga(fechaVencimiento(c.vence))}</small></span>
+        </button></li>`).join('')}</ul>` : ''}
+      ${sinFecha.length ? `<p class="suave chica">Sin fecha: ${sinFecha.map((c) => escapar(nombreCuenta(c))).join(', ')}.
+        Tócala en "Cuentas y tarjetas" para anotar su vencimiento.</p>` : ''}
+      ${conFecha.length ? '<button type="button" class="boton ancho secundario" data-accion="calendario">Agregar recordatorios al Calendario</button>' : ''}
+    </section>`;
 }
 
 function seccionCuentas(datos) {
@@ -272,6 +296,7 @@ export function dibujarAjustes() {
     </section>
 
     ${seccionCuentas(datos)}
+    ${seccionVencimientos(datos)}
     ${seccionDeudas(datos)}
     ${seccionMonedas(datos)}
 
@@ -489,6 +514,13 @@ function formularioCuenta(c = {}) {
         'inputmode="numeric" maxlength="4" placeholder="Ej: 1234"')}
       <p class="suave chica">Sirven para distinguir dos tarjetas del mismo banco. Nunca escribas el número completo.</p>
     </div>
+    <div class="solo-tarjeta" ${TIENE_VENCIMIENTO.includes(tipo) ? '' : 'hidden'}>
+      <div class="campo">
+        <label for="campo-vence">Vencimiento de la tarjeta <span class="suave">(opcional)</span></label>
+        <input id="campo-vence" name="vence" type="month" value="${c.vence || ''}" min="2020-01" max="2045-12">
+      </div>
+      <p class="suave chica">El mes y año impresos en la tarjeta (ej: 01/27 = enero 2027). Te avisamos 1 mes, 15 días y 5 días antes.</p>
+    </div>
     <div class="solo-saldo" ${tipo === 'credito' ? 'hidden' : ''}>
       ${campoMonto('saldoHoy', 'Saldo hoy <span class="suave">(opcional)</span>', saldo, tieneSaldo && tipo !== 'credito', moneda)}
       <p class="suave chica">Lo que tienes hoy en esta cuenta. Desde ahora la app lo actualiza con cada gasto, ingreso y traspaso.</p>
@@ -520,6 +552,7 @@ function conectarFormularioCuenta() {
     form.querySelector('.solo-banco').hidden = tipo === 'efectivo';
     form.querySelector('.solo-credito').hidden = tipo !== 'credito';
     form.querySelector('.solo-saldo').hidden = tipo === 'credito';
+    form.querySelector('.solo-tarjeta').hidden = !TIENE_VENCIMIENTO.includes(tipo);
   });
   form.addEventListener('input', () => { form.querySelector('.hoja-error').textContent = ''; });
   // Se recuerda el saldo mostrado: si no se cambia, no se vuelve a anotar.
@@ -557,6 +590,7 @@ function leerFormularioCuenta(form, tipoAnterior, monedaAnterior) {
     ultimos4: form.ultimos4.value,
     diaCorte: form.diaCorte.value,
     diaPago: form.diaPago.value,
+    vence: form.vence.value,
     cupo: leerCampoMonto(form.cupo),
     saldoHoy: leerSaldo(tipo === 'credito' ? form.usadoHoy : form.saldoHoy, tipoCambio),
   };
@@ -779,6 +813,15 @@ export function alTocarAjustes(accion, boton) {
     datos.tema = temaValido(boton.dataset.tema);
     aplicarTema(datos.tema);
     guardarYAvisar(`Tema ${TEMAS.find((t) => t.id === datos.tema).nombre} aplicado.`);
+  }
+  if (accion === 'calendario') {
+    try {
+      const { texto, cantidad } = calendarioVencimientos(obtener(), hoy());
+      entregarArchivo(`vencimientos-tarjetas-${hoy()}.ics`, texto, 'text/calendar', { abrirDirecto: true });
+      avisar(`${cantidad} ${cantidad === 1 ? 'recordatorio' : 'recordatorios'} listos. Toca "Agregar todo" para guardarlos en tu Calendario.`);
+    } catch (error) {
+      avisar(error.message);
+    }
   }
   if (accion === 'excel') {
     entregarArchivo(`presupuesto-plus-${hoy()}.xlsx`, archivoExcel(obtener(), hoy()),

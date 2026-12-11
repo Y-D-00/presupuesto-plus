@@ -32,6 +32,7 @@ export const VERSION_DATOS = 1;
  *                (también 'deuda' | 'porCobrar': deudas y lo que te deben, ver cuentas.js)
  *                diaCorte, diaPago, cupo (solo crédito), cuotaMensual, diaPago (deuda, opcionales), archivada,
  *                moneda ('USD' | 'EUR'; si no está, pesos),
+ *                vence ('AAAA-MM', opcional: vencimiento impreso en tarjetas de débito y crédito),
  *                saldoInicial, fechaSaldo, momentoSaldo (opcional: saldo anotado y cuándo;
  *                en crédito es negativo = lo usado) }]
  * objetivos   [{ id, nombre, meta, inicial, fechaLimite:'AAAA-MM', porcentaje }]

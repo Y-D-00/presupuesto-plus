@@ -16,6 +16,7 @@ import { TIPOS_CUENTA, gastoPorCuenta, resumenCuentas, nombreCuenta, estadoCuent
 import { MONEDAS, monedaDe, dinero, aPesos } from '../monedas.js';
 import { ofrecerCubrir } from './cubrir.js';
 import { cuotasPorPagar } from '../cuotas.js';
+import { avisosVencimiento, textoPlazo, fechaLarga } from '../alarmas.js';
 
 // 'mes', 'anio' o 'cuentas'
 let vista = 'mes';
@@ -440,9 +441,14 @@ function tarjetaFijos(r) {
 function dibujarMes() {
   const datos = obtener();
   const hoyTexto = hoy();
+  const vencimientos = avisosVencimiento(datos, hoyTexto).map((a) => `
+    <a class="alerta aviso-tarjeta" role="alert" href="#ajustes">💳 Tu tarjeta <strong>${escapar(nombreCuenta(a.cuenta))}</strong>
+      ${textoPlazo(a.dias)} (${fechaLarga(a.fechaVence)}).
+      ${a.vencida ? 'Si ya tienes la nueva, anota su vencimiento en Ajustes.' : 'Pide la renovación a tu banco.'}</a>`).join('');
   const sinPlan = !datos.categorias.length && !datos.ingresos.length && !datos.fijos.length;
   if (sinPlan && !datos.movimientos.length) {
     return `
+      ${vencimientos}
       <section class="tarjeta">
         <h2>Empieza aquí</h2>
         <p class="suave">La app está vacía. Para ver tu resumen, primero completa en Ajustes:</p>
@@ -462,6 +468,7 @@ function dibujarMes() {
   const vacioMes = !r.categorias.length && !r.fijos.length && !r.ingresos && !r.gastos;
 
   return `
+    ${vencimientos}
     ${selectorMes()}
     ${vacioMes ? `<section class="tarjeta vacio"><h2>Sin datos para ${nombreMes(estado.mes)}</h2>
       <p>Este mes no tiene plan ni movimientos.</p></section>` : `

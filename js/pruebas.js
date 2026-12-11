@@ -26,6 +26,7 @@ import {
 } from './monedas.js';
 import { crc32, columna, fechaExcel, crearXlsx } from './xlsx.js';
 import { hojasDelLibro, mesesDelLibro } from './exportar.js';
+import { fechaVencimiento, fechasDeAviso, avisosVencimiento, textoPlazo, calendarioVencimientos, venceCorto } from './alarmas.js';
 
 // ---------- Mini herramienta de pruebas ----------
 
@@ -904,6 +905,44 @@ prueba('La pestaña Cuentas muestra cada saldo, los totales en pesos y el ahorro
   igual([fila('Dólares')[4], fila('Dólares')[5], fila('Dólares')[8].v], ['Dólares', { v: 100.5, estilo: 'decimal' }, 100500]);
   // Tu plata: 500.000 + 20.000 + 800.000 + 100.500; ahorro real: menos 300.000 de la tarjeta
   igual([fila('Tu plata (débito, efectivo y ahorro)')[1].v, fila('Ahorro real')[1].v], [1420500, 1120500]);
+});
+
+grupo('Vencimiento de tarjetas');
+prueba('La tarjeta vale hasta el último día del mes impreso; avisos 1 mes, 15 y 5 días antes', () => {
+  igual([fechaVencimiento('2027-01'), fechaVencimiento('2027-02'), fechaVencimiento('2028-02'), venceCorto('2027-01')],
+    ['2027-01-31', '2027-02-28', '2028-02-29', '01/27']);
+  igual(fechasDeAviso('2027-01-31').map((a) => a.fecha), ['2026-12-31', '2027-01-16', '2027-01-26']);
+  igual(fechasDeAviso('2027-03-31')[0].fecha, '2027-02-28');   // febrero no tiene 31
+  igual([textoPlazo(12), textoPlazo(1), textoPlazo(0), textoPlazo(-1), textoPlazo(-3)],
+    ['vence en 12 días', 'vence mañana', 'vence hoy', 'venció ayer', 'venció hace 3 días']);
+});
+prueba('El aviso aparece desde 1 mes antes y sigue si ya venció', () => {
+  const d = conSaldos();
+  actualizarCuenta(d, 'visa', { nombre: 'Visa', tipo: 'credito', banco: 'Banco Uno', ultimos4: '1234', diaCorte: 20, diaPago: 5, cupo: 1000000, vence: '2027-01' });
+  actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', vence: '2026-12' });
+  igual(avisosVencimiento(d, '2026-11-29').map((a) => a.cuenta.id), []);
+  igual(avisosVencimiento(d, '2026-11-30').map((a) => [a.cuenta.id, a.dias]), [['cte', 31]]);
+  igual(avisosVencimiento(d, '2027-01-05').map((a) => [a.cuenta.id, a.dias, a.vencida]), [['cte', -5, true], ['visa', 26, false]]);
+});
+prueba('El vencimiento solo se guarda en tarjetas y con mes válido', () => {
+  const d = conSaldos();
+  lanzaError(() => actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', vence: '2027-13' }), 'mes y año');
+  igual('vence' in actualizarCuenta(d, 'billetera', { nombre: 'Billetera', tipo: 'efectivo', vence: '2027-01' }), false);
+  actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', vence: '2027-05' });
+  igual('vence' in actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', vence: '' }), false);
+});
+prueba('El archivo de calendario trae un recordatorio a las 9:00 por cada aviso que aún no pasa', () => {
+  const d = conSaldos();
+  lanzaError(() => calendarioVencimientos(d, HOY), 'No hay recordatorios');
+  actualizarCuenta(d, 'visa', { nombre: 'Visa, oro', tipo: 'credito', ultimos4: '1234', diaCorte: 20, diaPago: 5, vence: '2027-01' });
+  const { texto, cantidad } = calendarioVencimientos(d, '2027-01-10', new Date(Date.UTC(2027, 0, 10, 12)));
+  igual(cantidad, 2);   // el aviso de 1 mes (31 dic) ya pasó
+  const lineas = texto.split('\r\n');
+  igual([lineas[0], lineas.at(-2)], ['BEGIN:VCALENDAR', 'END:VCALENDAR']);
+  igual(lineas.filter((l) => l.startsWith('DTSTART')), ['DTSTART;VALUE=DATE:20270116', 'DTSTART;VALUE=DATE:20270126']);
+  igual(lineas.includes('SUMMARY:Tu tarjeta Visa\\, oro ····1234 vence en 15 días'), true);
+  igual(lineas.filter((l) => l === 'TRIGGER:PT9H').length, 2);
+  igual(lineas.includes('DTSTAMP:20270110T120000Z'), true);
 });
 
 // ---------- Mostrar resultados ----------

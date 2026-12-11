@@ -49,7 +49,7 @@ const SALDO_NEGATIVO = ['credito', 'deuda'];
 const diaValido = (dia) => Number.isInteger(dia) && dia >= 1 && dia <= 31;
 
 /** Revisa y ordena los campos de una cuenta. Lanza un error con explicación si falta algo. */
-export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago, cupo, cuotaMensual, moneda }) {
+export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago, cupo, cuotaMensual, moneda, vence }) {
   const sinDigitos = tipo === 'efectivo' || TIPOS_DEUDA.includes(tipo);
   const limpio = {
     nombre: String(nombre || '').trim(),
@@ -72,6 +72,11 @@ export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago
     if (!diaValido(limpio.diaPago)) throw new Error('El día de pago (vencimiento) debe ser un número entre 1 y 31.');
     const cupoRedondo = redondear(cupo, enMoneda);
     if (cupoRedondo > 0) limpio.cupo = cupoRedondo;
+  }
+  // Vencimiento impreso en la tarjeta (débito o crédito), como 'AAAA-MM'. Opcional. Ver alarmas.js
+  if (['debito', 'credito'].includes(tipo) && vence) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(vence)) throw new Error('Elige el mes y año de vencimiento de la tarjeta (o déjalo vacío).');
+    limpio.vence = vence;
   }
   if (tipo === 'deuda') {
     // Opcionales: cuánto pagas al mes y qué día (para proponer el pago y estimar cuántas cuotas quedan)
@@ -148,6 +153,7 @@ export function actualizarCuenta(datos, id, campos, ahora = new Date()) {
   delete cuenta.diaPago;
   delete cuenta.cupo;
   delete cuenta.cuotaMensual;
+  delete cuenta.vence;
   Object.assign(cuenta, limpio);
   fijarSaldo(cuenta, campos.saldoHoy, ahora);
   return cuenta;
