@@ -728,3 +728,13 @@ strong.negativo { white-space: nowrap; }
 /* ---------- Cuotas ---------- */
 .monto-fila.en-cuotas { color: var(--texto-suave); font-weight: 600; }
 .icono-tipo.numero { font-size: 11px; letter-spacing: -0.3px; }
+
+/* ---------- Deudas ---------- */
+.botones-fila { display: flex; flex-wrap: wrap; gap: 8px; }
+.casilla { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; font-weight: 600; }
+.casilla input { width: 22px; height: 22px; accent-color: var(--texto); }
+.fila-deuda { display: block !important; }
+.fila-deuda .fila > span:first-child { display: flex; flex-direction: column; }
+.fila-deuda small { color: var(--texto-suave); font-size: 13px; }
+.fila-deuda .boton { margin-top: 8px; }
+.dos-columnas { align-items: end; }

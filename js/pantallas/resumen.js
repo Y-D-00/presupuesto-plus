@@ -12,7 +12,7 @@ import {
   pesos, pesosCorto, hoy, mesDe, nombreMes, nombreMesCorto, sumarMeses, escapar,
 } from '../util.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
-import { TIPOS_CUENTA, gastoPorCuenta, resumenCuentas, nombreCuenta } from '../cuentas.js';
+import { TIPOS_CUENTA, gastoPorCuenta, resumenCuentas, nombreCuenta, estadoCuenta } from '../cuentas.js';
 import { ofrecerCubrir } from './cubrir.js';
 import { cuotasPorPagar } from '../cuotas.js';
 
@@ -84,10 +84,91 @@ function tarjetaCuotas(datos) {
     </section>`;
 }
 
+/** Ahorro real: lo que tienes y te deben, menos lo que debes. */
+function tarjetaAhorroReal(r) {
+  if (!r.listaDeudas.length && !r.listaPorCobrar.length && !r.hayCredito) return '';
+  const fila = (texto, monto, signo) => `
+    <li><span>${texto}</span><span class="monto-fila">${signo}${pesos(monto)}</span></li>`;
+  return `
+    <section class="tarjeta verde">
+      <div class="etiqueta">Tu ahorro real</div>
+      <div class="cifra-grande ${r.ahorroReal < 0 ? 'negativo' : ''}">${pesos(r.ahorroReal)}</div>
+      <p class="nota sin-margen">Lo que tienes y te deben, menos lo que debes (tarjetas y deudas).</p>
+      <ul class="lista cuentas-disponible">
+        ${fila('Tu plata', r.tuPlata, '')}
+        ${r.listaPorCobrar.length ? fila('Te deben', r.porCobrar, '+ ') : ''}
+        ${r.hayCredito ? fila('Usado en tarjetas', r.usadoTarjetas, '− ') : ''}
+        ${r.listaDeudas.length ? fila('Deudas', r.deudas, '− ') : ''}
+      </ul>
+    </section>`;
+}
+
+function filaDeuda(f) {
+  const c = f.cuenta;
+  const debo = c.tipo === 'deuda';
+  const detalle = [
+    c.banco ? escapar(c.banco) : '',
+    debo && c.cuotaMensual ? `cuota ${pesos(c.cuotaMensual)}${c.diaPago ? ` el día ${c.diaPago}` : ''}` : '',
+    debo && f.cuotasRestantes ? `quedan ≈ ${f.cuotasRestantes} cuota${f.cuotasRestantes === 1 ? '' : 's'}` : '',
+  ].filter(Boolean).join(' · ');
+  const monto = f.saldo === null ? null : (debo ? f.debes : f.teDeben);
+  const terminada = monto !== null && monto <= 0;
+  return `
+    <li class="fila-deuda">
+      <div class="fila">
+        <span><strong>${escapar(nombreCuenta(c))}</strong>${detalle ? `<small>${detalle}</small>` : ''}</span>
+        ${monto === null ? '<span class="suave chica">Sin monto</span>' : `<span class="monto-fila">${pesos(monto)}</span>`}
+      </div>
+      ${terminada
+        ? `<p class="nota sin-margen">${debo ? '¡Pagada! Puedes archivarla en Ajustes.' : '¡Te pagaron todo! Puedes archivarla en Ajustes.'}</p>`
+        : `<button type="button" class="boton chico secundario" data-accion="${debo ? 'pagar-deuda' : 'cobrar'}" data-id="${c.id}">
+            ${debo ? 'Pagar cuota' : 'Me pagaron'}</button>`}
+    </li>`;
+}
+
+function tarjetaDeudas(r) {
+  const bloque = (titulo, total, lista) => (lista.length ? `
+    <section class="tarjeta">
+      <div class="fila"><h2>${titulo}</h2><strong>${pesos(total)}</strong></div>
+      <ul class="lista">${lista.map(filaDeuda).join('')}</ul>
+    </section>` : '');
+  return bloque('Deudas', r.deudas, r.listaDeudas) + bloque('Te deben', r.porCobrar, r.listaPorCobrar);
+}
+
+/** Hoja para pagar una cuota de una deuda o anotar que te pagaron: es un traspaso ya preparado. */
+function hojaDeuda(id) {
+  const datos = obtener();
+  const cuenta = datos.cuentas.find((c) => c.id === id);
+  if (!cuenta) return;
+  const debo = cuenta.tipo === 'deuda';
+  const e = estadoCuenta(datos, cuenta, hoy());
+  const monto = debo ? (cuenta.cuotaMensual || 0) : Math.max(0, e.teDeben || 0);
+  abrirHoja({
+    titulo: debo ? `Pagar ${escapar(nombreCuenta(cuenta))}` : `Te pagaron: ${escapar(nombreCuenta(cuenta))}`,
+    cuerpo: formularioMovimiento(debo ? { tipo: 'traspaso', haciaId: id, monto } : { tipo: 'traspaso', desdeId: id, monto }),
+    botones: [{ texto: debo ? 'Registrar pago' : 'Registrar lo que te pagaron', accion: 'guardar' }],
+  }, (accion, form) => {
+    let traspaso;
+    try {
+      traspaso = agregarMovimiento(datos, leerFormularioMovimiento(form));
+    } catch (error) {
+      errorHoja(error.message);
+      return false;
+    }
+    if (guardar()) avisar(debo ? `Pago de ${pesos(traspaso.monto)} registrado.` : `Registrado: te pagaron ${pesos(traspaso.monto)}.`);
+    else avisar('No se pudo guardar. Revisa el espacio del teléfono.');
+    redibujar();
+    setTimeout(() => ofrecerCubrir(traspaso), 0);
+    return true;
+  });
+  conectarFormulario(document.querySelector('#hoja form'));
+  document.activeElement?.blur();
+}
+
 function dibujarCuentas() {
   const datos = obtener();
   const r = resumenCuentas(datos, hoy());
-  if (!r.bancos.length) {
+  if (!r.bancos.length && !r.listaDeudas.length && !r.listaPorCobrar.length) {
     return `
       <section class="tarjeta vacio">
         <div class="dibujo" aria-hidden="true">🏦</div>
@@ -97,6 +178,7 @@ function dibujarCuentas() {
       </section>`;
   }
   return `
+    ${tarjetaAhorroReal(r)}
     <section class="tarjeta rosado">
       <div class="etiqueta">Tu plata disponible hoy</div>
       <div class="cifra-grande ${r.tuPlata < 0 ? 'negativo' : ''}">${pesos(r.tuPlata)}</div>
@@ -118,11 +200,13 @@ function dibujarCuentas() {
         ${tienePlata && tieneCupo ? `<p class="nota">Además, ${pesos(b.cupoDisponible)} de cupo disponible en tarjetas.</p>` : ''}
       </section>`;
     }).join('')}
+    ${tarjetaDeudas(r)}
     ${tarjetaCuotas(datos)}
     ${r.sinSaldo.length ? `
       <p class="nota">${r.sinSaldo.length === 1 ? 'Una cuenta no tiene' : `${r.sinSaldo.length} cuentas no tienen`} saldo anotado y no se suma.
         Anótalo en <a href="#ajustes">Ajustes › Cuentas y tarjetas</a>.</p>` : ''}
-    <p class="nota">Para mover plata entre cuentas o pagar la tarjeta, usa Agregar › Traspaso.</p>`;
+    <p class="nota">Para mover plata entre cuentas o pagar la tarjeta, usa Agregar › Traspaso.
+      Las deudas y lo que te deben se agregan en Ajustes.</p>`;
 }
 
 // ---------- Vista del mes ----------
@@ -624,4 +708,5 @@ export function alTocarResumen(accion, boton) {
   if (accion === 'anio-anterior') { estado.mes = sumarMeses(estado.mes, -12); redibujar(); }
   if (accion === 'anio-siguiente') { estado.mes = sumarMeses(estado.mes, 12); redibujar(); }
   if (accion === 'pagar') hojaPagar(boton.dataset.id);
+  if (accion === 'pagar-deuda' || accion === 'cobrar') hojaDeuda(boton.dataset.id);
 }

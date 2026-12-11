@@ -94,7 +94,7 @@ export function dibujarMovimientos() {
                 <span>
                   <strong>${escapar(nombre)}</strong>
                   <small>${tipo}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}${m.cuotas
-                    ? ` · ${m.cuotas} cuotas de ${pesos(valorCuota(m, m.cuotas))} desde ${nombreMes(m.primerMes)}` : ''}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</small>
+                    ? ` · ${m.cuotas} cuotas de ${pesos(valorCuota(m, m.cuotas))} desde ${nombreMes(m.primerMes)}` : ''}${m.detalle && m.detalle !== tipo ? ` · ${escapar(m.detalle)}` : ''}</small>
                 </span>
                 <span class="monto-fila ${m.tipo} ${m.cuotas ? 'en-cuotas' : ''}">${signo}${pesos(m.monto)}</span>
               </button>

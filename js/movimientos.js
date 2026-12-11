@@ -80,12 +80,16 @@ export function describirMovimiento(datos, m) {
   const buscar = (lista, id) => datos[lista].find((i) => i.id === id)?.nombre;
   if (m.tipo === 'traspaso') {
     const cuenta = (id) => datos.cuentas.find((c) => c.id === id);
+    const desde = cuenta(m.desdeId);
     const hacia = cuenta(m.haciaId);
     const nombre = (c) => (c ? nombreCuenta(c) : 'Cuenta eliminada');
-    return {
-      tipo: hacia?.tipo === 'credito' ? 'Pago de tarjeta' : 'Traspaso',
-      nombre: `${nombre(cuenta(m.desdeId))} → ${nombre(hacia)}`,
-    };
+    let tipo = 'Traspaso';
+    if (hacia?.tipo === 'credito') tipo = 'Pago de tarjeta';
+    else if (hacia?.tipo === 'deuda') tipo = 'Pago de deuda';
+    else if (desde?.tipo === 'deuda') tipo = 'Préstamo recibido';
+    else if (hacia?.tipo === 'porCobrar') tipo = 'Préstamo entregado';
+    else if (desde?.tipo === 'porCobrar') tipo = 'Te pagaron';
+    return { tipo, nombre: `${nombre(desde)} → ${nombre(hacia)}` };
   }
   if (m.tipo === 'ingreso') {
     if (!m.ingresoId) return { tipo: 'Ingreso', nombre: 'Otro ingreso' };

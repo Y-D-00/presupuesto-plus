@@ -13,6 +13,14 @@
 // actualiza con cada gasto, ingreso y traspaso de esa cuenta.
 // En crédito el saldo se guarda en negativo (lo que debes) y el
 // disponible es el cupo menos lo usado.
+//
+// DEUDAS Y "ME DEBEN" se guardan como cuentas especiales:
+// - Una deuda (crédito de consumo, préstamo de alguien…) tiene saldo
+//   negativo: lo que debes. Pagar una cuota es un traspaso desde tu
+//   cuenta hacia la deuda.
+// - "Me deben" tiene saldo positivo: lo que te deben. Cuando te pagan,
+//   es un traspaso desde "me deben" hacia tu cuenta.
+// - Ahorro real = tu plata + lo que te deben − lo usado en tarjetas − tus deudas.
 // ============================================================
 
 import { nuevoId, hoy } from './util.js';
@@ -23,20 +31,30 @@ export const TIPOS_CUENTA = {
   credito: { nombre: 'Crédito', ejemplo: 'Tarjeta de crédito' },
   efectivo: { nombre: 'Efectivo', ejemplo: 'Billetera' },
   ahorro: { nombre: 'Ahorro', ejemplo: 'Cuenta de ahorro o depósito' },
+  deuda: { nombre: 'Deuda', ejemplo: 'Crédito de consumo, préstamo' },
+  porCobrar: { nombre: 'Me deben', ejemplo: 'Préstamo a alguien, pago pendiente' },
 };
 
-// Orden en que se muestran los tipos
+// Cuentas normales (con plata), en el orden en que se muestran
 export const ORDEN_TIPOS = ['debito', 'credito', 'efectivo', 'ahorro'];
+// Deudas y lo que te deben
+export const TIPOS_DEUDA = ['deuda', 'porCobrar'];
+const ORDEN_TODOS = [...ORDEN_TIPOS, ...TIPOS_DEUDA];
+export const ordenTipo = (tipo) => ORDEN_TODOS.indexOf(tipo);
+export const esDeuda = (cuenta) => TIPOS_DEUDA.includes(cuenta.tipo);
+// En estas el saldo se guarda en negativo (lo que debes)
+const SALDO_NEGATIVO = ['credito', 'deuda'];
 
 const diaValido = (dia) => Number.isInteger(dia) && dia >= 1 && dia <= 31;
 
 /** Revisa y ordena los campos de una cuenta. Lanza un error con explicación si falta algo. */
-export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago, cupo }) {
+export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago, cupo, cuotaMensual }) {
+  const sinDigitos = tipo === 'efectivo' || TIPOS_DEUDA.includes(tipo);
   const limpio = {
     nombre: String(nombre || '').trim(),
     tipo,
     banco: tipo === 'efectivo' ? '' : String(banco || '').trim(),
-    ultimos4: tipo === 'efectivo' ? '' : String(ultimos4 || '').trim(),
+    ultimos4: sinDigitos ? '' : String(ultimos4 || '').trim(),
   };
   if (!limpio.nombre) throw new Error('Escribe un nombre para la cuenta.');
   if (!TIPOS_CUENTA[tipo]) throw new Error('Elige el tipo de cuenta.');
@@ -50,6 +68,15 @@ export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago
     if (!diaValido(limpio.diaPago)) throw new Error('El día de pago (vencimiento) debe ser un número entre 1 y 31.');
     const cupoEntero = Math.round(Number(cupo) || 0);
     if (cupoEntero > 0) limpio.cupo = cupoEntero;
+  }
+  if (tipo === 'deuda') {
+    // Opcionales: cuánto pagas al mes y qué día (para proponer el pago y estimar cuántas cuotas quedan)
+    const cuota = Math.round(Number(cuotaMensual) || 0);
+    if (cuota > 0) limpio.cuotaMensual = cuota;
+    if (diaPago !== undefined && diaPago !== '' && diaPago !== null) {
+      limpio.diaPago = Number(diaPago);
+      if (!diaValido(limpio.diaPago)) throw new Error('El día de pago debe ser un número entre 1 y 31 (o déjalo vacío).');
+    }
   }
   return limpio;
 }
@@ -87,7 +114,7 @@ export function fijarSaldo(cuenta, monto, ahora = new Date()) {
     return;
   }
   const entero = Math.round(Number(monto) || 0);
-  cuenta.saldoInicial = cuenta.tipo === 'credito' ? -entero : entero;
+  cuenta.saldoInicial = SALDO_NEGATIVO.includes(cuenta.tipo) ? -entero : entero;
   cuenta.fechaSaldo = hoy(ahora);
   cuenta.momentoSaldo = ahora.getTime();
 }
@@ -107,12 +134,47 @@ export function actualizarCuenta(datos, id, campos, ahora = new Date()) {
   if (!cuenta) throw new Error('Esa cuenta ya no existe.');
   const limpio = limpiarCuenta(campos);
   revisarRepetida(datos, limpio, id);
-  // Si deja de ser de crédito, se borran sus días de corte, de pago y su cupo
+  // Si deja de ser de crédito (o deuda), se borran sus días de corte, de pago, su cupo y su cuota
   delete cuenta.diaCorte;
   delete cuenta.diaPago;
   delete cuenta.cupo;
+  delete cuenta.cuotaMensual;
   Object.assign(cuenta, limpio);
   fijarSaldo(cuenta, campos.saldoHoy, ahora);
+  return cuenta;
+}
+
+/**
+ * Agrega una deuda o algo que te deben. `campos.saldoHoy`: cuánto debes (o te deben) en total hoy.
+ * `campos.prestamo` (opcional): { cuentaId, monto } si es un préstamo nuevo. En una deuda, la
+ * plata que llegó a tu cuenta; en "me deben", la que salió de tu cuenta. Se registra como traspaso.
+ */
+export function agregarDeuda(datos, campos, ahora = new Date()) {
+  const debo = campos.tipo === 'deuda';
+  if (!TIPOS_DEUDA.includes(campos.tipo)) throw new Error('Elige si es una deuda o algo que te deben.');
+  const total = Math.round(Number(campos.saldoHoy) || 0);
+  if (total <= 0) throw new Error(debo ? 'Escribe cuánto debes en total (con intereses).' : 'Escribe cuánto te deben.');
+  const p = campos.prestamo;
+  const monto = p ? Math.round(Number(p.monto) || 0) : 0;
+  if (p) {
+    if (!p.cuentaId) throw new Error(debo ? 'Elige a qué cuenta llegó la plata.' : 'Elige de qué cuenta salió la plata.');
+    if (monto <= 0) throw new Error(debo ? 'Escribe cuánto te prestaron.' : 'Escribe cuánto prestaste.');
+    if (monto > total) {
+      throw new Error(debo ? 'Lo que te prestaron no puede ser más que el total que pagarás.'
+        : 'Lo que prestaste no puede ser más de lo que te deben.');
+    }
+  }
+  // El saldo se anota un segundo antes del traspaso, para que el traspaso cuente encima
+  const antes = new Date(ahora.getTime() - 1000);
+  const cuenta = agregarCuenta(datos, { ...campos, saldoHoy: total - monto }, antes);
+  if (monto) {
+    datos.movimientos.push({
+      id: nuevoId(), creado: ahora.getTime(), tipo: 'traspaso', fecha: hoy(ahora), monto,
+      detalle: debo ? 'Préstamo recibido' : 'Préstamo entregado',
+      desdeId: debo ? cuenta.id : p.cuentaId,
+      haciaId: debo ? p.cuentaId : cuenta.id,
+    });
+  }
   return cuenta;
 }
 
@@ -167,7 +229,7 @@ export function gastoPorCuenta(datos, mes) {
   const porCuenta = new Map();
   for (const m of gastos) {
     const cuenta = datos.cuentas.find((c) => c.id === m.cuentaId);
-    if (!cuenta) { porTipo.sinCuenta += m.monto; continue; }
+    if (!cuenta || !(cuenta.tipo in porTipo)) { porTipo.sinCuenta += m.monto; continue; }
     porTipo[cuenta.tipo] += m.monto;
     porCuenta.set(cuenta.id, (porCuenta.get(cuenta.id) || 0) + m.monto);
   }
@@ -208,24 +270,41 @@ export function saldoCuenta(datos, cuenta, fechaHoy) {
 export function estadoCuenta(datos, cuenta, fechaHoy) {
   const saldo = saldoCuenta(datos, cuenta, fechaHoy);
   if (saldo === null) return { saldo: null, disponible: null };
+  if (cuenta.tipo === 'deuda') {
+    const debes = -saldo;
+    const cuotasRestantes = cuenta.cuotaMensual && debes > 0 ? Math.ceil(debes / cuenta.cuotaMensual) : null;
+    return { saldo, debes, disponible: null, cuotasRestantes };
+  }
+  if (cuenta.tipo === 'porCobrar') return { saldo, teDeben: saldo, disponible: null };
   if (cuenta.tipo !== 'credito') return { saldo, disponible: saldo };
   return { saldo, usado: -saldo, cupo: cuenta.cupo || 0, disponible: cuenta.cupo ? cuenta.cupo + saldo : null };
 }
 
-const ordenCuentas = (a, b) => ORDEN_TIPOS.indexOf(a.tipo) - ORDEN_TIPOS.indexOf(b.tipo)
+export const ordenCuentas = (a, b) => ordenTipo(a.tipo) - ordenTipo(b.tipo)
   || a.nombre.localeCompare(b.nombre, 'es');
 
 /**
  * Cuánto tienes hoy: en total y separado por banco.
  * tuPlata: débito + efectivo + ahorro. cupoDisponible y usadoTarjetas: tarjetas de crédito.
+ * deudas / porCobrar: lo que debes y lo que te deben (con su lista).
+ * ahorroReal = tuPlata + porCobrar − usadoTarjetas − deudas.
  * sinSaldo: cuentas a las que aún no se les anota el saldo (no se suman).
  */
 export function resumenCuentas(datos, fechaHoy) {
-  const total = { tuPlata: 0, cupoDisponible: 0, usadoTarjetas: 0, hayCredito: false };
+  const total = { tuPlata: 0, cupoDisponible: 0, usadoTarjetas: 0, hayCredito: false, deudas: 0, porCobrar: 0 };
   const bancos = new Map();
   const sinSaldo = [];
+  const listaDeudas = [];
+  const listaPorCobrar = [];
   for (const cuenta of cuentasActivas(datos).sort(ordenCuentas)) {
     const estado = estadoCuenta(datos, cuenta, fechaHoy);
+    if (esDeuda(cuenta)) {
+      (cuenta.tipo === 'deuda' ? listaDeudas : listaPorCobrar).push({ cuenta, ...estado });
+      if (estado.saldo === null) { sinSaldo.push(cuenta); continue; }
+      if (cuenta.tipo === 'deuda') total.deudas += estado.debes;
+      else total.porCobrar += estado.teDeben;
+      continue;
+    }
     const nombreGrupo = cuenta.tipo === 'efectivo' ? 'Efectivo' : (cuenta.banco || 'Sin banco');
     if (!bancos.has(nombreGrupo)) bancos.set(nombreGrupo, { banco: nombreGrupo, tuPlata: 0, cupoDisponible: 0, cuentas: [] });
     const grupo = bancos.get(nombreGrupo);
@@ -246,13 +325,20 @@ export function resumenCuentas(datos, fechaHoy) {
   const alFinal = (nombre) => (nombre === 'Sin banco' ? 2 : nombre === 'Efectivo' ? 1 : 0);
   const lista = [...bancos.values()].sort((a, b) => alFinal(a.banco) - alFinal(b.banco)
     || a.banco.localeCompare(b.banco, 'es'));
-  return { ...total, bancos: lista, sinSaldo };
+  return {
+    ...total,
+    ahorroReal: total.tuPlata + total.porCobrar - total.usadoTarjetas - total.deudas,
+    bancos: lista,
+    listaDeudas,
+    listaPorCobrar,
+    sinSaldo,
+  };
 }
 
 /** Cuánto falta en una cuenta que quedó en negativo (0 si no falta). No aplica a crédito. */
 export function faltanteEnCuenta(datos, id, fechaHoy) {
   const cuenta = datos.cuentas.find((c) => c.id === id);
-  if (!cuenta || cuenta.tipo === 'credito') return 0;
+  if (!cuenta || !['debito', 'efectivo', 'ahorro'].includes(cuenta.tipo)) return 0;
   const saldo = saldoCuenta(datos, cuenta, fechaHoy);
   return saldo !== null && saldo < 0 ? -saldo : 0;
 }
@@ -264,7 +350,7 @@ export function faltanteEnCuenta(datos, id, fechaHoy) {
 export function cuentasParaCubrir(datos, id, fechaHoy) {
   const prioridad = { ahorro: 0, credito: 1, debito: 2, efectivo: 3 };
   return cuentasActivas(datos)
-    .filter((c) => c.id !== id)
+    .filter((c) => c.id !== id && !esDeuda(c))
     .map((cuenta) => ({ cuenta, disponible: estadoCuenta(datos, cuenta, fechaHoy).disponible }))
     .filter((o) => (o.disponible === null ? o.cuenta.tipo === 'credito' : o.disponible > 0))
     .sort((a, b) => prioridad[a.cuenta.tipo] - prioridad[b.cuenta.tipo]

@@ -7,7 +7,7 @@ import { valorEnMes } from '../plan.js';
 import { campoMonto } from '../ui.js';
 import { hoy, mesDe, leerMonto, escapar, nombreMes, pesos } from '../util.js';
 import {
-  TIPOS_CUENTA, ORDEN_TIPOS, cuentasActivas, nombreCuenta, ultimaCuentaUsada, estadoCuenta,
+  TIPOS_CUENTA, cuentasActivas, nombreCuenta, ultimaCuentaUsada, estadoCuenta, ordenCuentas,
 } from '../cuentas.js';
 import { primerMesCuota, valorCuota } from '../cuotas.js';
 
@@ -86,19 +86,31 @@ const textoCuenta = (tipo) => (tipo === 'ingreso' ? '¿Dónde lo recibiste?' : '
 /** Texto chico bajo el nombre de la cuenta: tipo y, si se conoce, cuánto tiene disponible. */
 function detalleChip(datos, c) {
   if (c.archivada) return `${TIPOS_CUENTA[c.tipo].nombre} · archivada`;
-  const { disponible } = estadoCuenta(datos, c, hoy());
+  const e = estadoCuenta(datos, c, hoy());
+  if (c.tipo === 'deuda') return e.saldo === null ? 'Deuda' : `Deuda · debes ${pesos(e.debes)}`;
+  if (c.tipo === 'porCobrar') return e.saldo === null ? 'Me deben' : `Me deben · ${pesos(e.teDeben)}`;
+  const { disponible } = e;
   if (disponible === null) return TIPOS_CUENTA[c.tipo].nombre;
   return `${TIPOS_CUENTA[c.tipo].nombre} · ${c.tipo === 'credito' ? 'cupo ' : ''}${pesos(disponible)}`;
+}
+
+/**
+ * Qué cuentas se pueden elegir. Un gasto se paga con una cuenta normal; un ingreso también puede
+ * quedar en "me deben" (aún no te lo pagan); en un traspaso entran todas, también las deudas.
+ */
+function sirveParaTipo(cuenta, tipo) {
+  if (tipo === 'traspaso') return true;
+  if (cuenta.tipo === 'deuda') return false;
+  return cuenta.tipo !== 'porCobrar' || tipo === 'ingreso';
 }
 
 /**
  * Botones para elegir una cuenta o tarjeta. `campo`: 'cuenta', 'desde' o 'hacia'.
  * `permitirSin`: al editar un movimiento antiguo que no tenía cuenta, se puede dejar así.
  */
-function opcionesCuenta(elegida, permitirSin, campo = 'cuenta') {
+function opcionesCuenta(elegida, permitirSin, campo = 'cuenta', tipo = 'traspaso') {
   const datos = obtener();
-  const activas = cuentasActivas(datos).sort((a, b) =>
-    ORDEN_TIPOS.indexOf(a.tipo) - ORDEN_TIPOS.indexOf(b.tipo) || a.nombre.localeCompare(b.nombre, 'es'));
+  const activas = cuentasActivas(datos).filter((c) => sirveParaTipo(c, tipo)).sort(ordenCuentas);
   if (!activas.length && !elegida) {
     return `<p class="suave chica">Si agregas tus cuentas y tarjetas en <a href="#ajustes">Ajustes</a>, podrás elegir con cuál fue.</p>`;
   }
@@ -214,7 +226,7 @@ export function formularioMovimiento(m = {}) {
       </div>
       <div class="campo campo-cuenta" data-permitir-sin="${permitirSin}">
         <label>${textoCuenta(tipoBase)}</label>
-        <div class="opciones-cuenta">${opcionesCuenta(cuenta, permitirSin)}</div>
+        <div class="opciones-cuenta">${opcionesCuenta(cuenta, permitirSin, 'cuenta', tipoBase)}</div>
       </div>
       ${camposCuotas(m)}
     </div>
@@ -262,7 +274,7 @@ export function conectarFormulario(form) {
       const actual = form.querySelector('[name=cuenta]:checked')?.value;
       const propuesta = permitirSin ? (actual === '-' ? '' : actual || '') : ultimaCuentaUsada(obtener(), campo.value);
       caja.querySelector('label').textContent = textoCuenta(campo.value);
-      caja.querySelector('.opciones-cuenta').innerHTML = opcionesCuenta(propuesta, permitirSin);
+      caja.querySelector('.opciones-cuenta').innerHTML = opcionesCuenta(propuesta, permitirSin, 'cuenta', campo.value);
     }
     if (campo.name === 'destino' && !leerMonto(form.monto.value)) {
       const propuesto = Number(campo.dataset.monto);

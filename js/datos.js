@@ -28,7 +28,8 @@ export const VERSION_DATOS = 1;
  *                desdeId, haciaId (solo traspasos: de qué cuenta sale y a cuál llega),
  *                cuotas, primerMes:'AAAA-MM' (solo compras en cuotas; monto = total a pagar) }]
  * cuentas     [{ id, nombre, tipo:'debito'|'credito'|'efectivo'|'ahorro', banco, ultimos4,
- *                diaCorte, diaPago, cupo (solo crédito), archivada,
+ *                (también 'deuda' | 'porCobrar': deudas y lo que te deben, ver cuentas.js)
+ *                diaCorte, diaPago, cupo (solo crédito), cuotaMensual, diaPago (deuda, opcionales), archivada,
  *                saldoInicial, fechaSaldo, momentoSaldo (opcional: saldo anotado y cuándo;
  *                en crédito es negativo = lo usado) }]
  * objetivos   [{ id, nombre, meta, inicial, fechaLimite:'AAAA-MM', porcentaje }]

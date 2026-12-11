@@ -16,10 +16,10 @@ import { pesos, nombreMes, leerMonto, escapar, hoy, mesDe } from '../util.js';
 import { TEMAS, aplicarTema, temaValido } from '../tema.js';
 import {
   TIPOS_CUENTA, ORDEN_TIPOS, nombreCuenta, agregarCuenta, actualizarCuenta, quitarCuenta,
-  reactivarCuenta, movimientosDeCuenta, estadoCuenta,
+  reactivarCuenta, movimientosDeCuenta, estadoCuenta, esDeuda, agregarDeuda, ordenCuentas, cuentasActivas,
 } from '../cuentas.js';
 
-export const VERSION_APP = '1.4';
+export const VERSION_APP = '1.5';
 
 const SECCIONES = {
   ingresos: {
@@ -46,6 +46,7 @@ function detalleCuenta(c) {
     TIPOS_CUENTA[c.tipo].nombre,
     c.banco ? escapar(c.banco) : '',
     c.tipo === 'credito' ? `Corte día ${c.diaCorte} · Pago día ${c.diaPago}` : '',
+    c.tipo === 'deuda' && c.cuotaMensual ? `Cuota ${pesos(c.cuotaMensual)}${c.diaPago ? ` el día ${c.diaPago}` : ''}` : '',
   ].filter(Boolean).join(' · ');
 }
 
@@ -53,6 +54,8 @@ function detalleCuenta(c) {
 function cifraCuenta(c) {
   const e = estadoCuenta(obtener(), c, hoy());
   if (e.saldo === null) return '<span class="suave chica">Sin saldo</span>';
+  if (c.tipo === 'deuda') return `<span class="monto-fila"><small class="suave">Debes</small> ${pesos(e.debes)}</span>`;
+  if (c.tipo === 'porCobrar') return `<span class="monto-fila"><small class="suave">Te deben</small> ${pesos(e.teDeben)}</span>`;
   if (c.tipo === 'credito') {
     return e.disponible === null
       ? `<span class="monto-fila"><small class="suave">Usado</small> ${pesos(e.usado)}</span>`
@@ -77,8 +80,9 @@ function filaCuenta(c) {
 function seccionCuentas(datos) {
   const orden = (a, b) => ORDEN_TIPOS.indexOf(a.tipo) - ORDEN_TIPOS.indexOf(b.tipo)
     || a.nombre.localeCompare(b.nombre, 'es');
-  const activas = datos.cuentas.filter((c) => !c.archivada).sort(orden);
-  const archivadas = datos.cuentas.filter((c) => c.archivada).sort(orden);
+  const normales = datos.cuentas.filter((c) => !esDeuda(c));
+  const activas = normales.filter((c) => !c.archivada).sort(orden);
+  const archivadas = normales.filter((c) => c.archivada).sort(orden);
   return `
     <section class="tarjeta">
       <h2>Cuentas y tarjetas</h2>
@@ -93,6 +97,30 @@ function seccionCuentas(datos) {
           <ul class="lista">${archivadas.map(filaCuenta).join('')}</ul>
         </details>` : ''}
       <button type="button" class="boton chico secundario" data-accion="agregar-cuenta">+ Agregar cuenta o tarjeta</button>
+    </section>`;
+}
+
+function seccionDeudas(datos) {
+  const deudas = datos.cuentas.filter(esDeuda);
+  const activas = deudas.filter((c) => !c.archivada).sort(ordenCuentas);
+  const archivadas = deudas.filter((c) => c.archivada).sort(ordenCuentas);
+  return `
+    <section class="tarjeta">
+      <h2>Deudas y lo que te deben</h2>
+      <p class="nota sin-margen">Créditos, préstamos y plata que te deben. Para pagar una cuota o anotar que te pagaron,
+        usa Agregar › Traspaso (o los botones de Resumen › Cuentas).</p>
+      ${activas.length
+        ? `<ul class="lista">${activas.map(filaCuenta).join('')}</ul>`
+        : '<p class="suave">Aún no anotas deudas ni plata que te deban.</p>'}
+      ${archivadas.length ? `
+        <details class="archivadas">
+          <summary>Archivadas (${archivadas.length})</summary>
+          <ul class="lista">${archivadas.map(filaCuenta).join('')}</ul>
+        </details>` : ''}
+      <div class="botones-fila">
+        <button type="button" class="boton chico secundario" data-accion="agregar-deuda" data-tipo="deuda">+ Deuda</button>
+        <button type="button" class="boton chico secundario" data-accion="agregar-deuda" data-tipo="porCobrar">+ Me deben</button>
+      </div>
     </section>`;
 }
 
@@ -152,6 +180,7 @@ export function dibujarAjustes() {
     </section>
 
     ${seccionCuentas(datos)}
+    ${seccionDeudas(datos)}
 
     <section class="tarjeta">
       <h2>Apariencia</h2>
@@ -415,6 +444,102 @@ function leerFormularioCuenta(form, tipoAnterior) {
   };
 }
 
+// ---------- Deudas y lo que te deben ----------
+
+const TEXTOS_DEUDA = {
+  deuda: {
+    titulo: 'Deuda', ejemplo: 'Ej: Crédito de consumo, Préstamo de Ana', quien: '¿Con quién? <span class="suave">(banco o persona, opcional)</span>',
+    monto: '¿Cuánto debes en total hoy?', ayudaMonto: 'Todo lo que te falta pagar, con intereses (por ejemplo, 36 cuotas de $100.000 = $3.600.000).',
+    nuevo: 'Es un préstamo que recibí ahora', cuenta: '¿A qué cuenta llegó la plata?', recibido: '¿Cuánto te prestaron?',
+  },
+  porCobrar: {
+    titulo: 'Lo que te deben', ejemplo: 'Ej: Préstamo a Juan, Pago de un cliente', quien: '¿Quién? <span class="suave">(opcional)</span>',
+    monto: '¿Cuánto te deben hoy?', ayudaMonto: '',
+    nuevo: 'Le presté plata ahora', cuenta: '¿De qué cuenta salió la plata?', recibido: '¿Cuánto prestaste?',
+  },
+};
+
+function formularioDeuda(c, tipo) {
+  const t = TEXTOS_DEUDA[tipo];
+  const e = c.id ? estadoCuenta(obtener(), c, hoy()) : { saldo: null };
+  const monto = e.saldo === null ? 0 : (tipo === 'deuda' ? e.debes : e.teDeben);
+  const cuentas = cuentasActivas(obtener()).filter((x) => !esDeuda(x)).sort(ordenCuentas);
+  return `
+    <input type="hidden" name="tipoCuenta" value="${tipo}">
+    ${campoTexto('nombre', 'Nombre', c.nombre || '', `placeholder="${t.ejemplo}"`)}
+    ${campoTexto('banco', t.quien, c.banco || '')}
+    ${campoMonto('saldoHoy', t.monto, monto, e.saldo !== null)}
+    ${t.ayudaMonto ? `<p class="suave chica">${t.ayudaMonto}</p>` : ''}
+    ${tipo === 'deuda' ? `
+      <div class="dos-columnas">
+        ${campoMonto('cuotaMensual', 'Cuota mensual <span class="suave">(opcional)</span>', c.cuotaMensual || 0)}
+        ${campoDia('diaPago', 'Día de pago <span class="suave">(opcional)</span>', c.diaPago || '')}
+      </div>` : ''}
+    ${c.id || !cuentas.length ? '' : `
+      <label class="casilla"><input type="checkbox" name="esNuevo"> ${t.nuevo}</label>
+      <div class="solo-prestamo" hidden>
+        <div class="campo">
+          <label>${t.cuenta}</label>
+          <div class="grupo-chips">
+            ${cuentas.map((x) => `
+              <label class="chip gris chip-cuenta">
+                <input type="radio" name="cuentaPrestamo" value="${x.id}">
+                <span>${escapar(nombreCuenta(x))}<small>${TIPOS_CUENTA[x.tipo].nombre}</small></span>
+              </label>`).join('')}
+          </div>
+        </div>
+        ${campoMonto('montoPrestamo', t.recibido)}
+        <p class="suave chica">${tipo === 'deuda'
+          ? 'La app sumará esa plata al saldo de la cuenta (no es un ingreso: es prestado).'
+          : 'La app restará esa plata del saldo de la cuenta (no es un gasto: te la van a devolver).'}</p>
+      </div>`}`;
+}
+
+function conectarFormularioDeuda() {
+  const form = document.querySelector('#hoja form');
+  form.addEventListener('input', () => { form.querySelector('.hoja-error').textContent = ''; });
+  form.addEventListener('change', (evento) => {
+    if (evento.target.name === 'esNuevo') form.querySelector('.solo-prestamo').hidden = !evento.target.checked;
+  });
+  form.saldoHoy.dataset.original = form.saldoHoy.value;
+}
+
+function leerFormularioDeuda(form) {
+  const campos = {
+    nombre: form.nombre.value,
+    tipo: form.tipoCuenta.value,
+    banco: form.banco.value,
+    cuotaMensual: form.cuotaMensual ? leerMonto(form.cuotaMensual.value) : 0,
+    diaPago: form.diaPago ? form.diaPago.value : '',
+    saldoHoy: leerSaldo(form.saldoHoy, false),
+  };
+  if (form.esNuevo?.checked) {
+    campos.prestamo = {
+      cuentaId: form.querySelector('[name=cuentaPrestamo]:checked')?.value || '',
+      monto: leerMonto(form.montoPrestamo.value),
+    };
+  }
+  return campos;
+}
+
+function hojaAgregarDeuda(tipo) {
+  abrirHoja({
+    titulo: tipo === 'deuda' ? 'Agregar deuda' : 'Agregar lo que te deben',
+    cuerpo: formularioDeuda({}, tipo),
+    botones: [{ texto: 'Agregar', accion: 'agregar' }],
+  }, (accion, form) => {
+    try {
+      const cuenta = agregarDeuda(obtener(), leerFormularioDeuda(form));
+      guardarYAvisar(`"${nombreCuenta(cuenta)}" agregada.`);
+      return true;
+    } catch (error) {
+      errorHoja(error.message);
+      return false;
+    }
+  });
+  conectarFormularioDeuda();
+}
+
 function hojaAgregarCuenta() {
   abrirHoja({
     titulo: 'Agregar cuenta o tarjeta',
@@ -442,10 +567,13 @@ function hojaEditarCuenta(id) {
   if (cuenta.archivada) botones.push({ texto: 'Volver a usar', accion: 'reactivar', clase: 'lila' });
   else botones.push({ texto: usados ? 'Archivar' : 'Eliminar', accion: 'quitar', clase: 'peligro' });
 
+  const deuda = esDeuda(cuenta);
+  const tituloDeuda = cuenta.tipo === 'deuda' ? 'Editar deuda' : 'Editar lo que te deben';
   abrirHoja({
-    titulo: cuenta.archivada ? 'Cuenta archivada' : 'Editar cuenta o tarjeta',
-    cuerpo: `${formularioCuenta(cuenta)}
-      <p class="suave">${usados ? `Tiene ${usados} movimiento(s).` : 'Aún no tiene movimientos.'}</p>`,
+    titulo: cuenta.archivada ? 'Archivada' : (deuda ? tituloDeuda : 'Editar cuenta o tarjeta'),
+    cuerpo: `${deuda ? formularioDeuda(cuenta, cuenta.tipo) : formularioCuenta(cuenta)}
+      <p class="suave">${usados ? `Tiene ${usados} movimiento(s).` : 'Aún no tiene movimientos.'}
+        ${deuda ? 'Cuando la termines de pagar (o te paguen todo), puedes archivarla.' : ''}</p>`,
     botones,
   }, (accion, form) => {
     if (accion === 'reactivar') {
@@ -463,7 +591,7 @@ function hojaEditarCuenta(id) {
       return true;
     }
     try {
-      actualizarCuenta(datos, id, leerFormularioCuenta(form, cuenta.tipo));
+      actualizarCuenta(datos, id, deuda ? leerFormularioDeuda(form) : leerFormularioCuenta(form, cuenta.tipo));
       guardarYAvisar('Cambios guardados.');
       return true;
     } catch (error) {
@@ -471,7 +599,8 @@ function hojaEditarCuenta(id) {
       return false;
     }
   });
-  conectarFormularioCuenta();
+  if (deuda) conectarFormularioDeuda();
+  else conectarFormularioCuenta();
   document.activeElement?.blur();
 }
 
@@ -506,6 +635,7 @@ export function alTocarAjustes(accion, boton) {
   if (accion === 'meta') hojaMeta();
   if (accion === 'mes-inicio') hojaMesInicio();
   if (accion === 'agregar-cuenta') hojaAgregarCuenta();
+  if (accion === 'agregar-deuda') hojaAgregarDeuda(boton.dataset.tipo);
   if (accion === 'editar-cuenta') hojaEditarCuenta(id);
   if (accion === 'exportar') {
     entregarArchivo(`presupuesto-plus-respaldo-${hoy()}.json`, crearRespaldo(obtener()), 'application/json');

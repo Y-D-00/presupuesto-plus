@@ -14,6 +14,7 @@ import { crearRespaldo, leerRespaldo, movimientosACSV } from './respaldo.js';
 import {
   limpiarCuenta, agregarCuenta, actualizarCuenta, quitarCuenta, nombreCuenta, ultimaCuentaUsada, gastoPorCuenta,
   saldoCuenta, estadoCuenta, resumenCuentas, faltanteEnCuenta, cuentasParaCubrir, movimientosDeCuenta,
+  agregarDeuda,
 } from './cuentas.js';
 import {
   mesesEntre, diasQueQuedan, totalesDelMes, categoriasDelMes, puedoGastar, estadoFijos,
@@ -655,6 +656,80 @@ prueba('Cuotas por pagar: cuántas quedan, cuánto falta y cuánto suman los pr�
 prueba('El CSV muestra el total de la compra, sus cuotas, el valor de cada una y el mes de la primera', () => {
   const d = conCuotas();
   igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Gasto;Supermercado;;300000;Visa ····1234;Crédito;Banco Uno;3;100000;2027-01');
+});
+
+grupo('Deudas, lo que te deben y ahorro real');
+// Crédito de consumo (a las 13:00, después de anotar los saldos): te prestan $3.000.000 a la Cuenta corriente
+// y pagarás $3.600.000 en 36 cuotas de $100.000.
+function conDeudas() {
+  const d = conSaldos();
+  agregarDeuda(d, { nombre: 'Crédito consumo', tipo: 'deuda', banco: 'Banco Uno', saldoHoy: 3600000,
+    cuotaMensual: 100000, diaPago: 10, prestamo: { cuentaId: 'cte', monto: 3000000 } }, new Date(2026, 11, 7, 13, 0, 0));
+  agregarDeuda(d, { nombre: 'Préstamo a Juan', tipo: 'porCobrar', saldoHoy: 50000,
+    prestamo: { cuentaId: 'billetera', monto: 50000 } }, new Date(2026, 11, 7, 13, 0, 0));
+  return d;
+}
+const porNombre = (d, nombre) => d.cuentas.find((c) => c.nombre === nombre);
+
+prueba('Un préstamo nuevo sube el saldo de tu cuenta y queda como deuda, sin ser ingreso', () => {
+  const d = conDeudas();
+  const credito = porNombre(d, 'Crédito consumo');
+  igual(saldoCuenta(d, cuenta(d, 'cte'), HOY), 500000 + 3000000);
+  igual(estadoCuenta(d, credito, HOY), { saldo: -3600000, debes: 3600000, disponible: null, cuotasRestantes: 36 });
+  igual(describirMovimiento(d, d.movimientos[0]), { tipo: 'Préstamo recibido', nombre: 'Crédito consumo → Cuenta corriente' });
+  igual(totalesDelMes(d, '2026-12').ingresos, 0);
+});
+prueba('Pagar una cuota de la deuda es un traspaso: baja tu cuenta y lo que debes', () => {
+  const d = conDeudas();
+  const credito = porNombre(d, 'Crédito consumo');
+  d.movimientos.push(mov('traspaso', '2026-12-10', 100000, { desdeId: 'cte', haciaId: credito.id }));
+  igual(saldoCuenta(d, cuenta(d, 'cte'), '2026-12-10'), 3400000);
+  igual(estadoCuenta(d, credito, '2026-12-10').debes, 3500000);
+  igual(estadoCuenta(d, credito, '2026-12-10').cuotasRestantes, 35);
+  igual(describirMovimiento(d, d.movimientos.at(-1)).tipo, 'Pago de deuda');
+  igual(totalesDelMes(d, '2026-12').gastos, 0);
+});
+prueba('Lo que te deben: prestar baja tu cuenta; cuando te pagan, vuelve', () => {
+  const d = conDeudas();
+  const juan = porNombre(d, 'Préstamo a Juan');
+  igual([saldoCuenta(d, cuenta(d, 'billetera'), HOY), estadoCuenta(d, juan, HOY).teDeben], [20000 - 50000, 50000]);
+  d.movimientos.push(mov('traspaso', '2026-12-09', 50000, { desdeId: juan.id, haciaId: 'billetera' }));
+  igual([saldoCuenta(d, cuenta(d, 'billetera'), '2026-12-09'), estadoCuenta(d, juan, '2026-12-09').teDeben], [20000, 0]);
+  igual(describirMovimiento(d, d.movimientos.at(-1)).tipo, 'Te pagaron');
+});
+prueba('Un ingreso que aún no te pagan cuenta como ingreso y queda en "me deben"', () => {
+  const d = conDeudas();
+  const juan = porNombre(d, 'Préstamo a Juan');
+  d.movimientos.push(mov('ingreso', '2026-12-08', 200000, { ingresoId: null, cuentaId: juan.id }));
+  igual(totalesDelMes(d, '2026-12').ingresos, 200000);
+  igual(estadoCuenta(d, juan, '2026-12-08').teDeben, 250000);
+});
+prueba('Ahorro real = tu plata + lo que te deben − tarjetas − deudas; las deudas no van por banco', () => {
+  const r = resumenCuentas(conDeudas(), HOY);
+  // tu plata: cte 3.500.000 + billetera −30.000 + ahorro 800.000 = 4.270.000
+  igual([r.tuPlata, r.porCobrar, r.usadoTarjetas, r.deudas], [4270000, 50000, 300000, 3600000]);
+  igual(r.ahorroReal, 4270000 + 50000 - 300000 - 3600000);
+  igual([r.listaDeudas.map((f) => f.cuenta.nombre), r.listaPorCobrar.map((f) => f.cuenta.nombre)], [['Crédito consumo'], ['Préstamo a Juan']]);
+  igual(r.bancos.map((b) => b.banco), ['Banco Dos', 'Banco Uno', 'Efectivo']);
+  igual(r.bancos.find((b) => b.banco === 'Banco Uno').cuentas.length, 2);   // la deuda del Banco Uno no aparece aquí
+});
+prueba('Las deudas no se ofrecen para cubrir una cuenta en negativo', () => {
+  const d = conDeudas();
+  igual(faltanteEnCuenta(d, 'billetera', HOY), 30000);
+  igual(cuentasParaCubrir(d, 'billetera', HOY).map((o) => o.cuenta.id), ['ahorro', 'visa', 'cte']);
+  igual(faltanteEnCuenta(d, porNombre(d, 'Crédito consumo').id, HOY), 0);
+});
+prueba('Revisar los datos de una deuda o de lo que te deben', () => {
+  const d = conSaldos();
+  lanzaError(() => agregarDeuda(d, { nombre: 'X', tipo: 'deuda', saldoHoy: 0 }), 'cuánto debes');
+  lanzaError(() => agregarDeuda(d, { nombre: 'X', tipo: 'porCobrar', saldoHoy: '' }), 'cuánto te deben');
+  lanzaError(() => agregarDeuda(d, { nombre: 'X', tipo: 'deuda', saldoHoy: 100, prestamo: { cuentaId: 'cte', monto: 200 } }), 'no puede ser más');
+  lanzaError(() => agregarDeuda(d, { nombre: 'X', tipo: 'deuda', saldoHoy: 100, prestamo: { monto: 50 } }), 'llegó la plata');
+  lanzaError(() => agregarDeuda(d, { nombre: 'X', tipo: 'deuda', saldoHoy: 100, diaPago: 40 }), 'día de pago');
+  // Una deuda antigua, sin préstamo nuevo: solo se anota lo que debes
+  const antigua = agregarDeuda(d, { nombre: 'Tío Pedro', tipo: 'deuda', saldoHoy: 80000 }, MEDIODIA);
+  igual([estadoCuenta(d, antigua, HOY).debes, estadoCuenta(d, antigua, HOY).cuotasRestantes, d.movimientos.length], [80000, null, 0]);
+  igual([antigua.ultimos4, 'cuotaMensual' in antigua], ['', false]);
 });
 
 // ---------- Mostrar resultados ----------
