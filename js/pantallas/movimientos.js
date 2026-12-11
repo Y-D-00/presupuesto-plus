@@ -9,6 +9,7 @@ import {
 import { estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar } from '../ui.js';
 import { pesos, nombreMes, escapar, fechaCorta } from '../util.js';
 import { nombreCuenta } from '../cuentas.js';
+import { monedaDe, dinero } from '../monedas.js';
 import { gastosDelMes, valorCuota } from '../cuotas.js';
 import { totalesDelMes } from '../calculos.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
@@ -26,6 +27,16 @@ const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', '
 function nombreDia(fecha) {
   const [a, m, d] = fecha.split('-').map(Number);
   return `${DIAS[new Date(a, m - 1, d).getDay()]} ${fechaCorta(fecha)}`;
+}
+
+/** Texto chico con el monto en dólares o euros (el monto grande va en pesos). */
+function enOtraMoneda(datos, m) {
+  const moneda = (id) => monedaDe(datos.cuentas.find((c) => c.id === id));
+  if (m.montoMoneda) return ` · ${dinero(m.montoMoneda, m.moneda)}`;
+  const partes = [];
+  if (m.montoDesde) partes.push(`salió ${dinero(m.montoDesde, moneda(m.desdeId))}`);
+  if (m.montoHacia) partes.push(`llegó ${dinero(m.montoHacia, moneda(m.haciaId))}`);
+  return partes.length ? ` · ${partes.join(', ')}` : '';
 }
 
 export function dibujarMovimientos() {
@@ -93,7 +104,7 @@ export function dibujarMovimientos() {
                 <span class="icono-tipo ${color}" aria-hidden="true">${m.tipo === 'traspaso' ? '⇄' : signo}</span>
                 <span>
                   <strong>${escapar(nombre)}</strong>
-                  <small>${tipo}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}${m.cuotas
+                  <small>${tipo}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}${enOtraMoneda(datos, m)}${m.cuotas
                     ? ` · ${m.cuotas} cuotas de ${pesos(valorCuota(m, m.cuotas))} desde ${nombreMes(m.primerMes)}` : ''}${m.detalle && m.detalle !== tipo ? ` · ${escapar(m.detalle)}` : ''}</small>
                 </span>
                 <span class="monto-fila ${m.tipo} ${m.cuotas ? 'en-cuotas' : ''}">${signo}${pesos(m.monto)}</span>

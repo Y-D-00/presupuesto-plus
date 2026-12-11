@@ -25,6 +25,7 @@
 
 import { nuevoId, hoy } from './util.js';
 import { gastosDelMes } from './cuotas.js';
+import { MONEDAS, monedaDe, redondear, aPesos, valorMoneda, valorObligatorio, convertirMontos } from './monedas.js';
 
 export const TIPOS_CUENTA = {
   debito: { nombre: 'Débito', ejemplo: 'Cuenta corriente, cuenta vista o RUT' },
@@ -48,7 +49,7 @@ const SALDO_NEGATIVO = ['credito', 'deuda'];
 const diaValido = (dia) => Number.isInteger(dia) && dia >= 1 && dia <= 31;
 
 /** Revisa y ordena los campos de una cuenta. Lanza un error con explicación si falta algo. */
-export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago, cupo, cuotaMensual }) {
+export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago, cupo, cuotaMensual, moneda }) {
   const sinDigitos = tipo === 'efectivo' || TIPOS_DEUDA.includes(tipo);
   const limpio = {
     nombre: String(nombre || '').trim(),
@@ -56,6 +57,9 @@ export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago
     banco: tipo === 'efectivo' ? '' : String(banco || '').trim(),
     ultimos4: sinDigitos ? '' : String(ultimos4 || '').trim(),
   };
+  // Moneda: solo se guarda si no es pesos
+  const enMoneda = MONEDAS[moneda] ? moneda : 'CLP';
+  if (enMoneda !== 'CLP') limpio.moneda = enMoneda;
   if (!limpio.nombre) throw new Error('Escribe un nombre para la cuenta.');
   if (!TIPOS_CUENTA[tipo]) throw new Error('Elige el tipo de cuenta.');
   if (limpio.ultimos4 && !/^\d{4}$/.test(limpio.ultimos4)) {
@@ -66,12 +70,12 @@ export function limpiarCuenta({ nombre, tipo, banco, ultimos4, diaCorte, diaPago
     limpio.diaPago = Number(diaPago);
     if (!diaValido(limpio.diaCorte)) throw new Error('El día de corte (facturación) debe ser un número entre 1 y 31.');
     if (!diaValido(limpio.diaPago)) throw new Error('El día de pago (vencimiento) debe ser un número entre 1 y 31.');
-    const cupoEntero = Math.round(Number(cupo) || 0);
-    if (cupoEntero > 0) limpio.cupo = cupoEntero;
+    const cupoRedondo = redondear(cupo, enMoneda);
+    if (cupoRedondo > 0) limpio.cupo = cupoRedondo;
   }
   if (tipo === 'deuda') {
     // Opcionales: cuánto pagas al mes y qué día (para proponer el pago y estimar cuántas cuotas quedan)
-    const cuota = Math.round(Number(cuotaMensual) || 0);
+    const cuota = redondear(cuotaMensual, enMoneda);
     if (cuota > 0) limpio.cuotaMensual = cuota;
     if (diaPago !== undefined && diaPago !== '' && diaPago !== null) {
       limpio.diaPago = Number(diaPago);
@@ -113,8 +117,8 @@ export function fijarSaldo(cuenta, monto, ahora = new Date()) {
     delete cuenta.momentoSaldo;
     return;
   }
-  const entero = Math.round(Number(monto) || 0);
-  cuenta.saldoInicial = SALDO_NEGATIVO.includes(cuenta.tipo) ? -entero : entero;
+  const redondo = redondear(monto, monedaDe(cuenta));
+  cuenta.saldoInicial = SALDO_NEGATIVO.includes(cuenta.tipo) ? -redondo : redondo;
   cuenta.fechaSaldo = hoy(ahora);
   cuenta.momentoSaldo = ahora.getTime();
 }
@@ -134,6 +138,11 @@ export function actualizarCuenta(datos, id, campos, ahora = new Date()) {
   if (!cuenta) throw new Error('Esa cuenta ya no existe.');
   const limpio = limpiarCuenta(campos);
   revisarRepetida(datos, limpio, id);
+  if (monedaDe(limpio) !== monedaDe(cuenta) && movimientosDeCuenta(datos, id)) {
+    throw new Error('No se puede cambiar la moneda de una cuenta que ya tiene movimientos. '
+      + 'Agrega una cuenta nueva en la otra moneda.');
+  }
+  delete cuenta.moneda;
   // Si deja de ser de crédito (o deuda), se borran sus días de corte, de pago, su cupo y su cuota
   delete cuenta.diaCorte;
   delete cuenta.diaPago;
@@ -152,12 +161,17 @@ export function actualizarCuenta(datos, id, campos, ahora = new Date()) {
 export function agregarDeuda(datos, campos, ahora = new Date()) {
   const debo = campos.tipo === 'deuda';
   if (!TIPOS_DEUDA.includes(campos.tipo)) throw new Error('Elige si es una deuda o algo que te deben.');
-  const total = Math.round(Number(campos.saldoHoy) || 0);
+  const moneda = MONEDAS[campos.moneda] ? campos.moneda : 'CLP';
+  const total = redondear(campos.saldoHoy, moneda);
   if (total <= 0) throw new Error(debo ? 'Escribe cuánto debes en total (con intereses).' : 'Escribe cuánto te deben.');
   const p = campos.prestamo;
-  const monto = p ? Math.round(Number(p.monto) || 0) : 0;
+  const monto = p ? redondear(p.monto, moneda) : 0;
   if (p) {
     if (!p.cuentaId) throw new Error(debo ? 'Elige a qué cuenta llegó la plata.' : 'Elige de qué cuenta salió la plata.');
+    if (monedaDe(datos.cuentas.find((c) => c.id === p.cuentaId)) !== moneda) {
+      throw new Error(`La cuenta debe estar en ${MONEDAS[moneda].nombre.toLowerCase()}, igual que ${debo ? 'la deuda' : 'el préstamo'}.`);
+    }
+    if (moneda !== 'CLP') valorObligatorio(datos, moneda); // se revisa antes de crear nada
     if (monto <= 0) throw new Error(debo ? 'Escribe cuánto te prestaron.' : 'Escribe cuánto prestaste.');
     if (monto > total) {
       throw new Error(debo ? 'Lo que te prestaron no puede ser más que el total que pagarás.'
@@ -169,10 +183,13 @@ export function agregarDeuda(datos, campos, ahora = new Date()) {
   const cuenta = agregarCuenta(datos, { ...campos, saldoHoy: total - monto }, antes);
   if (monto) {
     datos.movimientos.push({
-      id: nuevoId(), creado: ahora.getTime(), tipo: 'traspaso', fecha: hoy(ahora), monto,
-      detalle: debo ? 'Préstamo recibido' : 'Préstamo entregado',
-      desdeId: debo ? cuenta.id : p.cuentaId,
-      haciaId: debo ? p.cuentaId : cuenta.id,
+      id: nuevoId(), creado: ahora.getTime(),
+      ...convertirMontos(datos, {
+        tipo: 'traspaso', fecha: hoy(ahora), monto,
+        detalle: debo ? 'Préstamo recibido' : 'Préstamo entregado',
+        desdeId: debo ? cuenta.id : p.cuentaId,
+        haciaId: debo ? p.cuentaId : cuenta.id,
+      }),
     });
   }
   return cuenta;
@@ -242,11 +259,17 @@ export function gastoPorCuenta(datos, mes) {
 
 // ---------- Saldos y disponible ----------
 
-/** Cuánto cambia el saldo de una cuenta con un movimiento (+ entra plata, − sale). */
+/**
+ * Cuánto cambia el saldo de una cuenta con un movimiento (+ entra plata, − sale), en la moneda
+ * de la cuenta: si el movimiento guarda un monto en otra moneda, se usa ese.
+ */
 export function efectoEnCuenta(m, id) {
-  if (m.tipo === 'traspaso') return (m.haciaId === id ? m.monto : 0) - (m.desdeId === id ? m.monto : 0);
+  if (m.tipo === 'traspaso') {
+    return (m.haciaId === id ? (m.montoHacia ?? m.monto) : 0) - (m.desdeId === id ? (m.montoDesde ?? m.monto) : 0);
+  }
   if (m.cuentaId !== id) return 0;
-  return m.tipo === 'ingreso' ? m.monto : -m.monto;
+  const monto = m.montoMoneda ?? m.monto;
+  return m.tipo === 'ingreso' ? monto : -monto;
 }
 
 // Un movimiento cuenta para el saldo si es posterior al momento en que se anotó el saldo.
@@ -268,16 +291,19 @@ export function saldoCuenta(datos, cuenta, fechaHoy) {
  * Crédito: usado = lo que debes; disponible = cupo − usado (null si no se anotó el cupo).
  */
 export function estadoCuenta(datos, cuenta, fechaHoy) {
-  const saldo = saldoCuenta(datos, cuenta, fechaHoy);
-  if (saldo === null) return { saldo: null, disponible: null };
+  const bruto = saldoCuenta(datos, cuenta, fechaHoy);
+  if (bruto === null) return { saldo: null, disponible: null };
+  const saldo = redondear(bruto, monedaDe(cuenta)); // evita restos como 0,30000000000000004
+  const r = (x) => redondear(x, monedaDe(cuenta));
   if (cuenta.tipo === 'deuda') {
     const debes = -saldo;
-    const cuotasRestantes = cuenta.cuotaMensual && debes > 0 ? Math.ceil(debes / cuenta.cuotaMensual) : null;
+    const cuotasRestantes = cuenta.cuotaMensual && debes > 0
+      ? Math.ceil(Number((debes / cuenta.cuotaMensual).toFixed(6))) : null;
     return { saldo, debes, disponible: null, cuotasRestantes };
   }
   if (cuenta.tipo === 'porCobrar') return { saldo, teDeben: saldo, disponible: null };
   if (cuenta.tipo !== 'credito') return { saldo, disponible: saldo };
-  return { saldo, usado: -saldo, cupo: cuenta.cupo || 0, disponible: cuenta.cupo ? cuenta.cupo + saldo : null };
+  return { saldo, usado: -saldo, cupo: cuenta.cupo || 0, disponible: cuenta.cupo ? r(cuenta.cupo + saldo) : null };
 }
 
 export const ordenCuentas = (a, b) => ordenTipo(a.tipo) - ordenTipo(b.tipo)
@@ -288,21 +314,28 @@ export const ordenCuentas = (a, b) => ordenTipo(a.tipo) - ordenTipo(b.tipo)
  * tuPlata: débito + efectivo + ahorro. cupoDisponible y usadoTarjetas: tarjetas de crédito.
  * deudas / porCobrar: lo que debes y lo que te deben (con su lista).
  * ahorroReal = tuPlata + porCobrar − usadoTarjetas − deudas.
+ * Todos los totales van en PESOS: las cuentas en dólares o euros se convierten con el valor de hoy.
  * sinSaldo: cuentas a las que aún no se les anota el saldo (no se suman).
+ * sinValor: cuentas en otra moneda cuyo valor en pesos aún no se sabe (no se suman).
  */
 export function resumenCuentas(datos, fechaHoy) {
   const total = { tuPlata: 0, cupoDisponible: 0, usadoTarjetas: 0, hayCredito: false, deudas: 0, porCobrar: 0 };
   const bancos = new Map();
   const sinSaldo = [];
+  const sinValor = [];
   const listaDeudas = [];
   const listaPorCobrar = [];
   for (const cuenta of cuentasActivas(datos).sort(ordenCuentas)) {
     const estado = estadoCuenta(datos, cuenta, fechaHoy);
+    const moneda = monedaDe(cuenta);
+    const enPesos = (monto) => aPesos(datos, monto, moneda);
+    const sinValorConocido = estado.saldo !== null && valorMoneda(datos, moneda) === null;
     if (esDeuda(cuenta)) {
       (cuenta.tipo === 'deuda' ? listaDeudas : listaPorCobrar).push({ cuenta, ...estado });
       if (estado.saldo === null) { sinSaldo.push(cuenta); continue; }
-      if (cuenta.tipo === 'deuda') total.deudas += estado.debes;
-      else total.porCobrar += estado.teDeben;
+      if (sinValorConocido) { sinValor.push(cuenta); continue; }
+      if (cuenta.tipo === 'deuda') total.deudas += enPesos(estado.debes);
+      else total.porCobrar += enPesos(estado.teDeben);
       continue;
     }
     const nombreGrupo = cuenta.tipo === 'efectivo' ? 'Efectivo' : (cuenta.banco || 'Sin banco');
@@ -311,15 +344,16 @@ export function resumenCuentas(datos, fechaHoy) {
     grupo.cuentas.push({ cuenta, ...estado });
     if (cuenta.tipo === 'credito') total.hayCredito = true;
     if (estado.saldo === null) { sinSaldo.push(cuenta); continue; }
+    if (sinValorConocido) { sinValor.push(cuenta); continue; }
     if (cuenta.tipo === 'credito') {
-      total.usadoTarjetas += estado.usado;
+      total.usadoTarjetas += enPesos(estado.usado);
       if (estado.disponible !== null) {
-        total.cupoDisponible += estado.disponible;
-        grupo.cupoDisponible += estado.disponible;
+        total.cupoDisponible += enPesos(estado.disponible);
+        grupo.cupoDisponible += enPesos(estado.disponible);
       }
     } else {
-      total.tuPlata += estado.saldo;
-      grupo.tuPlata += estado.saldo;
+      total.tuPlata += enPesos(estado.saldo);
+      grupo.tuPlata += enPesos(estado.saldo);
     }
   }
   const alFinal = (nombre) => (nombre === 'Sin banco' ? 2 : nombre === 'Efectivo' ? 1 : 0);
@@ -332,6 +366,7 @@ export function resumenCuentas(datos, fechaHoy) {
     listaDeudas,
     listaPorCobrar,
     sinSaldo,
+    sinValor,
   };
 }
 
@@ -346,11 +381,13 @@ export function faltanteEnCuenta(datos, id, fechaHoy) {
 /**
  * Cuentas con las que se puede cubrir lo que falta: ahorros y tarjetas de crédito primero,
  * después las demás con saldo. Las de crédito sin cupo anotado también aparecen.
+ * Solo cuentas en la misma moneda.
  */
 export function cuentasParaCubrir(datos, id, fechaHoy) {
   const prioridad = { ahorro: 0, credito: 1, debito: 2, efectivo: 3 };
+  const moneda = monedaDe(datos.cuentas.find((c) => c.id === id));
   return cuentasActivas(datos)
-    .filter((c) => c.id !== id && !esDeuda(c))
+    .filter((c) => c.id !== id && !esDeuda(c) && monedaDe(c) === moneda)
     .map((cuenta) => ({ cuenta, disponible: estadoCuenta(datos, cuenta, fechaHoy).disponible }))
     .filter((o) => (o.disponible === null ? o.cuenta.tipo === 'credito' : o.disponible > 0))
     .sort((a, b) => prioridad[a.cuenta.tipo] - prioridad[b.cuenta.tipo]

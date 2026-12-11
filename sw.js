@@ -7,7 +7,7 @@
 // el número de VERSION para que el teléfono descargue la copia nueva.
 // ============================================================
 
-const VERSION = 'v1.5';
+const VERSION = 'v1.6';
 const NOMBRE_COPIA = `presupuesto-plus-${VERSION}`;
 
 const ARCHIVOS = [
@@ -25,6 +25,7 @@ const ARCHIVOS = [
   'js/calculos.js',
   'js/cuentas.js',
   'js/cuotas.js',
+  'js/monedas.js',
   'js/tema.js',
   'js/pantallas/resumen.js',
   'js/pantallas/ajustes.js',
@@ -64,8 +65,10 @@ self.addEventListener('activate', (evento) => {
 });
 
 // Al abrir la app: usa la copia guardada; si falta algo, lo pide a internet.
+// Lo que se pide a otros sitios (el valor del dólar) no se guarda: siempre va a internet.
 self.addEventListener('fetch', (evento) => {
   if (evento.request.method !== 'GET') return;
+  if (new URL(evento.request.url).origin !== self.location.origin) return;
   evento.respondWith(
     caches.match(evento.request, { ignoreSearch: true })
       .then((guardado) => guardado || fetch(evento.request))

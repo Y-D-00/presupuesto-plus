@@ -7,6 +7,7 @@ import { adaptar } from './datos.js';
 import { hoy } from './util.js';
 import { describirMovimiento } from './movimientos.js';
 import { TIPOS_CUENTA, nombreCuenta } from './cuentas.js';
+import { monedaDe } from './monedas.js';
 import { valorCuota } from './cuotas.js';
 
 const MARCA = 'presupuesto-plus';
@@ -42,10 +43,20 @@ function celda(valor) {
   return /[;"\n\r]/.test(texto) ? `"${texto.replace(/"/g, '""')}"` : texto;
 }
 
+/** [moneda, monto] de un movimiento en dólares o euros (vacío si fue en pesos). */
+function enOtraMoneda(datos, m) {
+  const moneda = (id) => monedaDe(datos.cuentas.find((c) => c.id === id));
+  let par = null;
+  if (m.montoMoneda) par = [m.moneda, m.montoMoneda];
+  else if (m.montoDesde) par = [moneda(m.desdeId), m.montoDesde];
+  else if (m.montoHacia) par = [moneda(m.haciaId), m.montoHacia];
+  return par ? [par[0], String(par[1]).replace('.', ',')] : ['', ''];
+}
+
 /** Texto CSV con todos los movimientos, separados por punto y coma. */
 export function movimientosACSV(datos) {
   const filas = [['Fecha', 'Tipo', 'Categoría', 'Detalle', 'Monto', 'Cuenta', 'Tipo de cuenta', 'Banco',
-    'Cuotas', 'Valor cuota', 'Primera cuota']];
+    'Cuotas', 'Valor cuota', 'Primera cuota', 'Moneda', 'Monto en moneda']];
   const ordenados = [...datos.movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha));
   for (const m of ordenados) {
     const { tipo, nombre } = describirMovimiento(datos, m);
@@ -54,7 +65,9 @@ export function movimientosACSV(datos) {
     filas.push([m.fecha, tipo, nombre, m.detalle || '', Math.round(m.monto),
       cuenta ? nombreCuenta(cuenta) : '', cuenta ? TIPOS_CUENTA[cuenta.tipo].nombre : '', cuenta?.banco || '',
       // Compras en cuotas: Monto es el total; aquí van el número de cuotas, su valor y el mes de la primera
-      m.cuotas || '', m.cuotas ? valorCuota(m, m.cuotas) : '', m.primerMes || '']);
+      m.cuotas || '', m.cuotas ? valorCuota(m, m.cuotas) : '', m.primerMes || '',
+      // Monto siempre va en pesos; si fue en dólares o euros, aquí va el monto original (con coma decimal)
+      ...enOtraMoneda(datos, m)]);
   }
   // El carácter inicial (BOM) hace que Excel muestre bien los tildes y la ñ.
   return '﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n') + '\r\n';

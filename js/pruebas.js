@@ -9,7 +9,7 @@ import { pesos, leerMonto, sumarMeses, diasDelMes } from './util.js';
 import {
   valorEnMes, planDelMes, cambiarDesde, cambiarSoloMes, quitarCambioMes, eliminarDesde, agregarItem,
 } from './plan.js';
-import { limpiarMovimiento, movimientosDelMes, describirMovimiento } from './movimientos.js';
+import { limpiarMovimiento, movimientosDelMes, describirMovimiento, agregarMovimiento, actualizarMovimiento } from './movimientos.js';
 import { crearRespaldo, leerRespaldo, movimientosACSV } from './respaldo.js';
 import {
   limpiarCuenta, agregarCuenta, actualizarCuenta, quitarCuenta, nombreCuenta, ultimaCuentaUsada, gastoPorCuenta,
@@ -21,6 +21,9 @@ import {
   ahorroConfirmado, resumenDelMes, vistaAnual, sumaPorcentajes, progresoObjetivos, gastoPorAsignacion, planVsReal,
 } from './calculos.js';
 import { primerMesCuota, valorCuota, gastosDelMes, cuotasPorPagar } from './cuotas.js';
+import {
+  dinero, leerMontoMoneda, formatoAlEscribir, fijarValorMoneda, faltaActualizar, actualizarValores, convertir,
+} from './monedas.js';
 
 // ---------- Mini herramienta de pruebas ----------
 
@@ -29,12 +32,17 @@ let grupoActual = '';
 
 function grupo(nombre) { grupoActual = nombre; }
 
+const pendientes = [];
 function prueba(nombre, fn) {
+  const registro = { grupo: grupoActual, nombre, ok: true };
+  resultados.push(registro);
+  const fallo = (error) => { registro.ok = false; registro.error = error.message; };
   try {
-    fn();
-    resultados.push({ grupo: grupoActual, nombre, ok: true });
+    const resultado = fn();
+    // Pruebas que esperan algo (por ejemplo, una respuesta simulada de internet)
+    if (resultado instanceof Promise) pendientes.push(resultado.catch(fallo));
   } catch (error) {
-    resultados.push({ grupo: grupoActual, nombre, ok: false, error: error.message });
+    fallo(error);
   }
 }
 
@@ -421,7 +429,7 @@ prueba('Datos de una versión futura no se cargan (para no dañarlos)', () => {
 prueba('CSV con punto y coma, comillas escapadas y tildes', () => {
   const d = ejemplo();
   d.movimientos = [mov('gasto', '2026-12-02', 5000, { categoriaId: 'super', detalle: 'Pan; "light"' })];
-  igual(movimientosACSV(d), '﻿Fecha;Tipo;Categoría;Detalle;Monto;Cuenta;Tipo de cuenta;Banco;Cuotas;Valor cuota;Primera cuota\r\n2026-12-02;Gasto;Supermercado;"Pan; ""light""";5000;;;;;;\r\n');
+  igual(movimientosACSV(d), '﻿Fecha;Tipo;Categoría;Detalle;Monto;Cuenta;Tipo de cuenta;Banco;Cuotas;Valor cuota;Primera cuota;Moneda;Monto en moneda\r\n2026-12-02;Gasto;Supermercado;"Pan; ""light""";5000;;;;;;;;\r\n');
 });
 
 grupo('Cuentas y tarjetas');
@@ -495,7 +503,7 @@ prueba('El movimiento guarda su cuenta y el CSV la muestra', () => {
   igual('cuentaId' in limpiarMovimiento({ tipo: 'gasto', fecha: HOY, monto: 5, categoriaId: 'super' }), false);
   const d = conCuentas();
   d.movimientos = [mov('gasto', '2026-12-02', 5000, { categoriaId: 'super', cuentaId: 'visa' })];
-  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-02;Gasto;Supermercado;;5000;Visa ····1234;Crédito;Banco Uno;;;');
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-02;Gasto;Supermercado;;5000;Visa ····1234;Crédito;Banco Uno;;;;;');
 });
 prueba('Datos sin cuentas (versión anterior) quedan con la lista vacía', () => {
   const { cuentas, ...antiguos } = datosVacios();
@@ -597,7 +605,7 @@ prueba('Cambiar el saldo de una cuenta lo vuelve a anotar desde ese momento; vac
 prueba('El CSV muestra los traspasos con la cuenta de origen y la de destino', () => {
   const d = conSaldos();
   d.movimientos.push(mov('traspaso', '2026-12-08', 6000, { desdeId: 'ahorro', haciaId: 'billetera' }));
-  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Traspaso;Ahorro → Billetera;;6000;Ahorro;Ahorro;Banco Dos;;;');
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Traspaso;Ahorro → Billetera;;6000;Ahorro;Ahorro;Banco Dos;;;;;');
 });
 
 grupo('Compras en cuotas');
@@ -655,7 +663,7 @@ prueba('Cuotas por pagar: cuántas quedan, cuánto falta y cuánto suman los pr�
 });
 prueba('El CSV muestra el total de la compra, sus cuotas, el valor de cada una y el mes de la primera', () => {
   const d = conCuotas();
-  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Gasto;Supermercado;;300000;Visa ····1234;Crédito;Banco Uno;3;100000;2027-01');
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Gasto;Supermercado;;300000;Visa ····1234;Crédito;Banco Uno;3;100000;2027-01;;');
 });
 
 grupo('Deudas, lo que te deben y ahorro real');
@@ -732,8 +740,106 @@ prueba('Revisar los datos de una deuda o de lo que te deben', () => {
   igual([antigua.ultimos4, 'cuotaMensual' in antigua], ['', false]);
 });
 
+grupo('Varias monedas');
+// Cuenta en dólares con US$500 y valor del dólar $1.000 (euro $1.100)
+function conDolares() {
+  const d = conSaldos();
+  fijarValorMoneda(d, 'USD', 1000, 'manual', HOY);
+  fijarValorMoneda(d, 'EUR', 1100, 'manual', HOY);
+  d.cuentas.push({ id: 'usd', nombre: 'Cuenta dólares', tipo: 'ahorro', banco: 'Banco Dos', ultimos4: '', moneda: 'USD',
+    archivada: false, saldoInicial: 500, fechaSaldo: HOY, momentoSaldo: MEDIODIA.getTime() });
+  return d;
+}
+
+prueba('Montos en dólares y euros: con centavos y coma decimal', () => {
+  igual([dinero(1234.5, 'USD'), dinero(-20, 'EUR'), dinero(12500, 'CLP')], ['US$1.234,50', '−€20,00', '$12.500']);
+  igual([leerMontoMoneda('1.234,5', 'USD'), leerMontoMoneda('12.500', 'CLP'), leerMontoMoneda('0,999', 'USD')], [1234.5, 12500, 0.99]);
+  igual([formatoAlEscribir('1234,567', 'USD'), formatoAlEscribir('20.', 'USD'), formatoAlEscribir('12500', 'CLP')], ['1.234,56', '20,', '12.500']);
+  igual(convertir({ monedas: { USD: { valor: 1000 }, EUR: { valor: 1100 } } }, 110, 'EUR', 'USD'), 121);
+});
+prueba('Un gasto en dólares baja la cuenta en dólares y cuenta en pesos para el presupuesto', () => {
+  const d = conDolares();
+  const m = agregarMovimiento(d, { tipo: 'gasto', fecha: '2026-12-08', monto: 20.5, categoriaId: 'super', cuentaId: 'usd' });
+  igual([m.monto, m.moneda, m.montoMoneda, m.tasa], [20500, 'USD', 20.5, 1000]);
+  igual(saldoCuenta(d, cuenta(d, 'usd'), '2026-12-08'), 479.5);
+  igual(totalesDelMes(d, '2026-12').gastos, 20500);
+});
+prueba('Al editar se mantiene el valor del dólar de ese día', () => {
+  const d = conDolares();
+  const m = agregarMovimiento(d, { tipo: 'gasto', fecha: '2026-12-08', monto: 20, categoriaId: 'super', cuentaId: 'usd' });
+  fijarValorMoneda(d, 'USD', 1100, 'manual', '2026-12-09');
+  const editado = actualizarMovimiento(d, m.id, { tipo: 'gasto', fecha: '2026-12-08', monto: 30, categoriaId: 'super', cuentaId: 'usd' });
+  igual([editado.monto, editado.tasa], [30000, 1000]);
+  // Si se cambia a una cuenta en pesos, ya no guarda la otra moneda
+  const enPesos = actualizarMovimiento(d, m.id, { tipo: 'gasto', fecha: '2026-12-08', monto: 30000, categoriaId: 'super', cuentaId: 'cte' });
+  igual(['moneda' in enPesos, 'montoMoneda' in enPesos, enPesos.monto], [false, false, 30000]);
+});
+prueba('Sin el valor del dólar no se puede anotar un gasto en dólares', () => {
+  const d = conDolares();
+  d.monedas = {};
+  lanzaError(() => agregarMovimiento(d, { tipo: 'gasto', fecha: HOY, monto: 10, categoriaId: 'super', cuentaId: 'usd' }), 'valor del dólar');
+});
+prueba('Comprar dólares: sale en pesos de una cuenta y llega en dólares a la otra', () => {
+  const d = conDolares();
+  lanzaError(() => agregarMovimiento(d, { tipo: 'traspaso', fecha: HOY, monto: 95000, desdeId: 'cte', haciaId: 'usd' }), 'cuánto llegó en dólares');
+  const t = agregarMovimiento(d, { tipo: 'traspaso', fecha: HOY, monto: 95000, montoLlega: 100, desdeId: 'cte', haciaId: 'usd' });
+  igual([t.monto, t.montoHacia, 'montoDesde' in t], [95000, 100, false]);
+  igual([saldoCuenta(d, cuenta(d, 'cte'), HOY), saldoCuenta(d, cuenta(d, 'usd'), HOY)], [500000 - 95000, 600]);
+  igual(totalesDelMes(d, '2026-12').ingresos, 0);
+});
+prueba('Los totales se muestran en pesos; una moneda sin valor no se suma', () => {
+  const d = conDolares();
+  const r = resumenCuentas(d, HOY);
+  // tu plata: cte 500.000 + billetera 20.000 + ahorro 800.000 + US$500 × 1.000
+  igual([r.tuPlata, r.bancos.find((b) => b.banco === 'Banco Dos').tuPlata], [1820000, 1300000]);
+  d.monedas = {};
+  const sinValor = resumenCuentas(d, HOY);
+  igual([sinValor.tuPlata, sinValor.sinValor.map((c) => c.id)], [1320000, ['usd']]);
+});
+prueba('Una cuenta en negativo solo se cubre con cuentas en la misma moneda', () => {
+  const d = conDolares();
+  d.movimientos.push(mov('gasto', '2026-12-08', 600000, { categoriaId: 'super', cuentaId: 'usd', moneda: 'USD', montoMoneda: 600, tasa: 1000 }));
+  igual(faltanteEnCuenta(d, 'usd', '2026-12-08'), 100);
+  igual(cuentasParaCubrir(d, 'usd', '2026-12-08').length, 0);
+  igual(cuentasParaCubrir(d, 'billetera', HOY).map((o) => o.cuenta.id), ['ahorro', 'visa', 'cte']);
+});
+prueba('La moneda no se puede cambiar si la cuenta ya tiene movimientos', () => {
+  const d = conDolares();
+  const nueva = agregarCuenta(d, { nombre: 'Euros', tipo: 'efectivo', moneda: 'EUR', saldoHoy: 50.255 }, MEDIODIA);
+  igual([nueva.moneda, nueva.saldoInicial], ['EUR', 50.26]);
+  d.movimientos.push(mov('gasto', HOY, 1000, { categoriaId: 'super', cuentaId: 'cte' }));
+  lanzaError(() => actualizarCuenta(d, 'cte', { nombre: 'Cuenta corriente', tipo: 'debito', moneda: 'USD' }), 'No se puede cambiar la moneda');
+  const enPesos = actualizarCuenta(d, nueva.id, { nombre: 'Euros', tipo: 'efectivo', moneda: 'CLP' });
+  igual('moneda' in enPesos, false);
+});
+prueba('Préstamo en dólares: la cuenta debe estar en la misma moneda', () => {
+  const d = conDolares();
+  const campos = { nombre: 'Préstamo tío', tipo: 'deuda', moneda: 'USD', saldoHoy: 300, prestamo: { cuentaId: 'cte', monto: 300 } };
+  lanzaError(() => agregarDeuda(d, campos), 'debe estar en dólares');
+  const deuda = agregarDeuda(d, { ...campos, prestamo: { cuentaId: 'usd', monto: 300 } }, new Date(2026, 11, 7, 13, 0, 0));
+  igual([estadoCuenta(d, deuda, HOY).debes, saldoCuenta(d, cuenta(d, 'usd'), HOY)], [300, 800]);
+  igual(d.movimientos.at(-1).monto, 300000);   // en pesos, para la lista de movimientos
+});
+prueba('El valor del día se busca en internet solo si usas otra moneda (y si falla, prueba otro servicio)', async () => {
+  const d = conDolares();
+  d.monedas = {};
+  igual(faltaActualizar(conSaldos(), HOY), false);   // sin cuentas en otra moneda no se busca nada
+  igual(faltaActualizar(d, HOY), true);
+  const pedidos = [];
+  const internetSimulado = async (url) => {
+    pedidos.push(url);
+    if (url.includes('mindicador')) throw new Error('sin conexión');
+    return { ok: true, json: async () => ({ rates: { USD: 0.001, EUR: 0.0008 } }) };
+  };
+  igual(await actualizarValores(d, HOY, internetSimulado), true);
+  igual([pedidos.length, d.monedas.USD, d.monedas.EUR.valor], [2, { valor: 1000, fecha: HOY, fuente: 'open.er-api.com' }, 1250]);
+  igual(faltaActualizar(d, HOY), false);
+  igual(await actualizarValores(d, HOY, async () => { throw new Error('sin conexión'); }), false);
+});
+
 // ---------- Mostrar resultados ----------
 
+await Promise.all(pendientes);
 const fallidas = resultados.filter((r) => !r.ok);
 const caja = document.getElementById('resultados');
 const resumen = document.getElementById('resumen-pruebas');

@@ -4,7 +4,8 @@
 // y la "hoja" que sube desde abajo con formularios.
 // ============================================================
 
-import { hoy, mesDe, nombreMes, leerMonto, escapar } from './util.js';
+import { hoy, mesDe, nombreMes, escapar } from './util.js';
+import { MONEDAS, formatoAlEscribir, leerMontoMoneda, montoParaCampo, redondear } from './monedas.js';
 
 /** Mes que se está mirando en Resumen, Movimientos y Ajustes. */
 export const estado = { mes: mesDe(hoy()) };
@@ -44,17 +45,56 @@ export function campoTexto(nombre, etiqueta, valor = '', extra = '') {
     </div>`;
 }
 
-/** `mostrarCero`: escribe "0" en vez de dejar el campo vacío (para saldos que son exactamente 0). */
-export function campoMonto(nombre, etiqueta, valor = 0, mostrarCero = false) {
-  const texto = valor || (mostrarCero && valor === 0) ? Number(valor).toLocaleString('es-CL') : '';
+/**
+ * `mostrarCero`: escribe "0" en vez de dejar el campo vacío (para saldos que son exactamente 0).
+ * `moneda`: 'CLP' (pesos), 'USD' o 'EUR'. En dólares y euros se aceptan centavos con coma.
+ */
+export function campoMonto(nombre, etiqueta, valor = 0, mostrarCero = false, moneda = 'CLP') {
+  const texto = valor || (mostrarCero && valor === 0) ? montoParaCampo(valor, moneda) : '';
   return `
     <div class="campo">
       <label for="campo-${nombre}">${etiqueta}</label>
       <div class="con-signo">
-        <span aria-hidden="true">$</span>
-        <input id="campo-${nombre}" name="${nombre}" type="text" inputmode="numeric" class="monto"
+        <span aria-hidden="true">${MONEDAS[moneda].simbolo}</span>
+        <input id="campo-${nombre}" name="${nombre}" type="text" class="monto" data-moneda="${moneda}"
+               inputmode="${MONEDAS[moneda].decimales ? 'decimal' : 'numeric'}"
                value="${texto}" placeholder="0" autocomplete="off">
       </div>
+    </div>`;
+}
+
+/** Número escrito en un campo de monto, según su moneda. */
+export function leerCampoMonto(campo) {
+  return leerMontoMoneda(campo.value, campo.dataset.moneda || 'CLP');
+}
+
+/**
+ * Cambia la moneda de un campo de monto (símbolo, teclado y formato).
+ * `valorNuevo` (opcional): monto ya convertido a la nueva moneda.
+ */
+export function cambiarMonedaCampo(campo, moneda, valorNuevo = null) {
+  if ((campo.dataset.moneda || 'CLP') === moneda && valorNuevo === null) return;
+  const valor = valorNuevo ?? leerCampoMonto(campo);
+  campo.dataset.moneda = moneda;
+  campo.inputMode = MONEDAS[moneda].decimales ? 'decimal' : 'numeric';
+  campo.parentElement.querySelector('span').textContent = MONEDAS[moneda].simbolo;
+  campo.value = valor ? montoParaCampo(redondear(valor, moneda), moneda) : '';
+}
+
+/** Botones para elegir la moneda de una cuenta. */
+export function campoElegirMoneda(elegida = 'CLP', bloqueada = false) {
+  return `
+    <div class="campo">
+      <label>Moneda</label>
+      <div class="grupo-chips" role="radiogroup" aria-label="Moneda">
+        ${Object.entries(MONEDAS).map(([codigo, m]) => `
+          <label class="chip gris">
+            <input type="radio" name="moneda" value="${codigo}" ${codigo === elegida ? 'checked' : ''}
+                   ${bloqueada && codigo !== elegida ? 'disabled' : ''}>
+            <span>${m.nombre}</span>
+          </label>`).join('')}
+      </div>
+      ${bloqueada ? '<p class="suave chica">La moneda no se puede cambiar porque la cuenta ya tiene movimientos.</p>' : ''}
     </div>`;
 }
 
@@ -67,12 +107,11 @@ export function campoDia(nombre, etiqueta, valor = '') {
     </div>`;
 }
 
-// Mientras se escribe un monto, se agregan los puntos de miles: 12500 → 12.500
+// Mientras se escribe un monto, se agregan los puntos de miles: 12500 → 12.500 (y en dólares, la coma decimal)
 document.addEventListener('input', (evento) => {
   const campo = evento.target;
   if (!campo.classList?.contains('monto')) return;
-  const numero = leerMonto(campo.value);
-  campo.value = numero ? numero.toLocaleString('es-CL') : '';
+  campo.value = formatoAlEscribir(campo.value, campo.dataset.moneda || 'CLP');
 });
 
 // ---------- Hoja que sube desde abajo ----------

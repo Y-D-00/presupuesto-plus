@@ -10,8 +10,12 @@ import {
 import { crearRespaldo, leerRespaldo, movimientosACSV, entregarArchivo } from '../respaldo.js';
 import {
   estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar,
-  campoTexto, campoMonto, campoDia,
+  campoTexto, campoMonto, campoDia, leerCampoMonto, cambiarMonedaCampo, campoElegirMoneda,
 } from '../ui.js';
+import {
+  MONEDAS, MONEDAS_EXTRANJERAS, monedaDe, dinero, fijarValorMoneda, faltaActualizar, actualizarValores,
+  leerMontoMoneda, montoParaCampo,
+} from '../monedas.js';
 import { pesos, nombreMes, leerMonto, escapar, hoy, mesDe } from '../util.js';
 import { TEMAS, aplicarTema, temaValido } from '../tema.js';
 import {
@@ -19,7 +23,7 @@ import {
   reactivarCuenta, movimientosDeCuenta, estadoCuenta, esDeuda, agregarDeuda, ordenCuentas, cuentasActivas,
 } from '../cuentas.js';
 
-export const VERSION_APP = '1.5';
+export const VERSION_APP = '1.6';
 
 const SECCIONES = {
   ingresos: {
@@ -44,15 +48,17 @@ const SECCIONES = {
 function detalleCuenta(c) {
   return [
     TIPOS_CUENTA[c.tipo].nombre,
+    monedaDe(c) !== 'CLP' ? MONEDAS[monedaDe(c)].nombre : '',
     c.banco ? escapar(c.banco) : '',
     c.tipo === 'credito' ? `Corte día ${c.diaCorte} · Pago día ${c.diaPago}` : '',
-    c.tipo === 'deuda' && c.cuotaMensual ? `Cuota ${pesos(c.cuotaMensual)}${c.diaPago ? ` el día ${c.diaPago}` : ''}` : '',
+    c.tipo === 'deuda' && c.cuotaMensual ? `Cuota ${dinero(c.cuotaMensual, monedaDe(c))}${c.diaPago ? ` el día ${c.diaPago}` : ''}` : '',
   ].filter(Boolean).join(' · ');
 }
 
 /** Lo que se muestra a la derecha: el saldo (o el disponible de una tarjeta). */
 function cifraCuenta(c) {
   const e = estadoCuenta(obtener(), c, hoy());
+  const pesos = (monto) => dinero(monto, monedaDe(c)); // en la moneda de la cuenta
   if (e.saldo === null) return '<span class="suave chica">Sin saldo</span>';
   if (c.tipo === 'deuda') return `<span class="monto-fila"><small class="suave">Debes</small> ${pesos(e.debes)}</span>`;
   if (c.tipo === 'porCobrar') return `<span class="monto-fila"><small class="suave">Te deben</small> ${pesos(e.teDeben)}</span>`;
@@ -98,6 +104,91 @@ function seccionCuentas(datos) {
         </details>` : ''}
       <button type="button" class="boton chico secundario" data-accion="agregar-cuenta">+ Agregar cuenta o tarjeta</button>
     </section>`;
+}
+
+/** $1.029,09 (el valor de una moneda se muestra con centavos) */
+const valorEnPesos = (valor) => `$${valor.toLocaleString('es-CL', { maximumFractionDigits: 2 })}`;
+
+function seccionMonedas(datos) {
+  const fila = (m) => {
+    const v = datos.monedas?.[m];
+    const origen = v ? `${v.fuente === 'manual' ? 'escrito por ti' : `desde ${escapar(v.fuente)}`} · ${fechaCortaTexto(v.fecha)}` : 'Aún sin valor';
+    return `
+      <li>
+        <button type="button" class="fila-boton" data-accion="editar-moneda" data-moneda="${m}">
+          <span><strong>1 ${MONEDAS[m].singular}</strong><small>${origen}</small></span>
+          <span class="monto-fila">${v ? valorEnPesos(v.valor) : '—'}</span>
+        </button>
+      </li>`;
+  };
+  return `
+    <section class="tarjeta">
+      <h2>Monedas</h2>
+      <p class="nota sin-margen">Para cuentas en dólares o euros. Los totales se muestran en pesos con estos valores.
+        Si tienes cuentas en esas monedas, la app busca el valor de hoy una vez al día cuando hay internet
+        (mindicador.cl, dólar observado). Tócalo para corregirlo a mano.</p>
+      <ul class="lista">${MONEDAS_EXTRANJERAS.map(fila).join('')}</ul>
+      <button type="button" class="boton chico secundario" data-accion="actualizar-monedas">Buscar el valor de hoy</button>
+    </section>`;
+}
+
+/** '2026-12-11' → '11 dic' (con el año si no es este año) */
+function fechaCortaTexto(fecha) {
+  const [a, m, d] = fecha.split('-');
+  const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  return `${Number(d)} ${meses[Number(m) - 1]}${a !== hoy().slice(0, 4) ? ` ${a}` : ''}`;
+}
+
+/** Busca el valor del dólar y del euro. `avisarResultado`: avisa aunque no haya pasado nada nuevo. */
+export async function actualizarMonedas(avisarResultado = false) {
+  if (avisarResultado) avisar('Buscando el valor de hoy…');
+  const datos = obtener();
+  const listo = await actualizarValores(datos, hoy());
+  if (listo) {
+    guardar();
+    // Si estás escribiendo un movimiento en Agregar, no se redibuja (para no borrar lo escrito)
+    if (location.hash !== '#agregar') redibujar();
+    if (avisarResultado) {
+      avisar(`Listo: 1 dólar = ${valorEnPesos(datos.monedas.USD.valor)} · 1 euro = ${valorEnPesos(datos.monedas.EUR.valor)}.`);
+    }
+  } else if (avisarResultado) {
+    avisar('No se pudo conectar. Revisa tu internet o escribe el valor a mano.');
+  }
+  return listo;
+}
+
+/** Al abrir la app (o al agregar una cuenta en otra moneda): busca el valor si falta el de hoy. */
+export function actualizarMonedasSiFalta() {
+  if (navigator.onLine === false || !faltaActualizar(obtener(), hoy())) return;
+  actualizarMonedas(false);
+}
+
+function hojaMoneda(moneda) {
+  const actual = obtener().monedas?.[moneda]?.valor || 0;
+  abrirHoja({
+    titulo: `Valor del ${MONEDAS[moneda].singular}`,
+    cuerpo: `
+      <div class="campo">
+        <label for="campo-valor">¿Cuántos pesos vale 1 ${MONEDAS[moneda].singular}?</label>
+        <div class="con-signo">
+          <span aria-hidden="true">$</span>
+          <input id="campo-valor" name="valor" type="text" class="monto" data-moneda="USD" inputmode="decimal"
+                 value="${actual ? montoParaCampo(actual, 'USD') : ''}" placeholder="0" autocomplete="off">
+        </div>
+      </div>
+      <p class="suave chica">Se usa para los totales en pesos y para los movimientos nuevos. Los movimientos ya
+        anotados conservan el valor de su día. Mañana, si hay internet, la app buscará el valor nuevo.</p>`,
+    botones: [{ texto: 'Guardar', accion: 'guardar' }],
+  }, (accion, form) => {
+    try {
+      fijarValorMoneda(obtener(), moneda, leerMontoMoneda(form.valor.value, 'USD'), 'manual', hoy());
+      guardarYAvisar(`Guardado: 1 ${MONEDAS[moneda].singular} = ${valorEnPesos(obtener().monedas[moneda].valor)}.`);
+      return true;
+    } catch (error) {
+      errorHoja(error.message);
+      return false;
+    }
+  });
 }
 
 function seccionDeudas(datos) {
@@ -181,6 +272,7 @@ export function dibujarAjustes() {
 
     ${seccionCuentas(datos)}
     ${seccionDeudas(datos)}
+    ${seccionMonedas(datos)}
 
     <section class="tarjeta">
       <h2>Apariencia</h2>
@@ -359,6 +451,8 @@ function hojaMesInicio() {
 
 function formularioCuenta(c = {}) {
   const tipo = c.tipo || 'debito';
+  const moneda = monedaDe(c);
+  const bloqueada = Boolean(c.id && movimientosDeCuenta(obtener(), c.id));
   // Saldo de hoy (ya actualizado con los movimientos). En crédito: lo usado.
   const e = c.id ? estadoCuenta(obtener(), c, hoy()) : { saldo: null };
   const tieneSaldo = e.saldo !== null;
@@ -377,6 +471,7 @@ function formularioCuenta(c = {}) {
           </label>`).join('')}
       </div>
     </div>
+    ${campoElegirMoneda(moneda, bloqueada)}
     <div class="solo-banco" ${tipo === 'efectivo' ? 'hidden' : ''}>
       ${campoTexto('banco', 'Banco <span class="suave">(opcional)</span>', c.banco || '', 'list="lista-bancos" placeholder="Ej: Banco Estado"')}
       <datalist id="lista-bancos">${bancos.map((b) => `<option value="${escapar(b)}">`).join('')}</datalist>
@@ -385,13 +480,13 @@ function formularioCuenta(c = {}) {
       <p class="suave chica">Sirven para distinguir dos tarjetas del mismo banco. Nunca escribas el número completo.</p>
     </div>
     <div class="solo-saldo" ${tipo === 'credito' ? 'hidden' : ''}>
-      ${campoMonto('saldoHoy', 'Saldo hoy <span class="suave">(opcional)</span>', saldo, tieneSaldo && tipo !== 'credito')}
+      ${campoMonto('saldoHoy', 'Saldo hoy <span class="suave">(opcional)</span>', saldo, tieneSaldo && tipo !== 'credito', moneda)}
       <p class="suave chica">Lo que tienes hoy en esta cuenta. Desde ahora la app lo actualiza con cada gasto, ingreso y traspaso.</p>
     </div>
     <div class="solo-credito" ${tipo === 'credito' ? '' : 'hidden'}>
       <div class="dos-columnas">
-        ${campoMonto('cupo', 'Cupo total', c.cupo || 0)}
-        ${campoMonto('usadoHoy', 'Usado hoy', usado, tieneSaldo && tipo === 'credito')}
+        ${campoMonto('cupo', 'Cupo total', c.cupo || 0, false, moneda)}
+        ${campoMonto('usadoHoy', 'Usado hoy', usado, tieneSaldo && tipo === 'credito', moneda)}
       </div>
       <p class="suave chica">"Usado hoy" es lo que debes hoy en la tarjeta (facturado y por facturar). Así la app calcula tu cupo disponible.</p>
       <div class="dos-columnas">
@@ -406,6 +501,10 @@ function formularioCuenta(c = {}) {
 function conectarFormularioCuenta() {
   const form = document.querySelector('#hoja form');
   form.addEventListener('change', (evento) => {
+    if (evento.target.name === 'moneda') {
+      for (const campo of [form.saldoHoy, form.cupo, form.usadoHoy]) cambiarMonedaCampo(campo, evento.target.value);
+      return;
+    }
     if (evento.target.name !== 'tipoCuenta') return;
     const tipo = evento.target.value;
     form.querySelector('.solo-banco').hidden = tipo === 'efectivo';
@@ -425,21 +524,30 @@ function leerSaldo(campo, tipoCambio) {
   const texto = campo.value.trim();
   if (!tipoCambio && texto === campo.dataset.original) return undefined;
   if (!texto) return null;
-  const numero = leerMonto(texto);
+  const numero = leerCampoMonto(campo);
   return texto.startsWith('-') ? -numero : numero;
 }
 
-function leerFormularioCuenta(form, tipoAnterior) {
+/** Moneda elegida en el formulario; `cambio`: si es distinta a la que tenía la cuenta. */
+function leerMoneda(form, monedaAnterior) {
+  const moneda = form.querySelector('[name=moneda]:checked')?.value || 'CLP';
+  return { moneda, cambio: monedaAnterior !== undefined && moneda !== monedaAnterior };
+}
+
+function leerFormularioCuenta(form, tipoAnterior, monedaAnterior) {
   const tipo = form.querySelector('[name=tipoCuenta]:checked')?.value;
-  const tipoCambio = tipoAnterior !== undefined && tipo !== tipoAnterior;
+  const { moneda, cambio } = leerMoneda(form, monedaAnterior);
+  // Si cambió el tipo o la moneda, el saldo se vuelve a anotar
+  const tipoCambio = (tipoAnterior !== undefined && tipo !== tipoAnterior) || cambio;
   return {
+    moneda,
     nombre: form.nombre.value,
     tipo,
     banco: form.banco.value,
     ultimos4: form.ultimos4.value,
     diaCorte: form.diaCorte.value,
     diaPago: form.diaPago.value,
-    cupo: leerMonto(form.cupo.value),
+    cupo: leerCampoMonto(form.cupo),
     saldoHoy: leerSaldo(tipo === 'credito' ? form.usadoHoy : form.saldoHoy, tipoCambio),
   };
 }
@@ -461,6 +569,8 @@ const TEXTOS_DEUDA = {
 
 function formularioDeuda(c, tipo) {
   const t = TEXTOS_DEUDA[tipo];
+  const moneda = monedaDe(c);
+  const bloqueada = Boolean(c.id && movimientosDeCuenta(obtener(), c.id));
   const e = c.id ? estadoCuenta(obtener(), c, hoy()) : { saldo: null };
   const monto = e.saldo === null ? 0 : (tipo === 'deuda' ? e.debes : e.teDeben);
   const cuentas = cuentasActivas(obtener()).filter((x) => !esDeuda(x)).sort(ordenCuentas);
@@ -468,11 +578,12 @@ function formularioDeuda(c, tipo) {
     <input type="hidden" name="tipoCuenta" value="${tipo}">
     ${campoTexto('nombre', 'Nombre', c.nombre || '', `placeholder="${t.ejemplo}"`)}
     ${campoTexto('banco', t.quien, c.banco || '')}
-    ${campoMonto('saldoHoy', t.monto, monto, e.saldo !== null)}
+    ${campoElegirMoneda(moneda, bloqueada)}
+    ${campoMonto('saldoHoy', t.monto, monto, e.saldo !== null, moneda)}
     ${t.ayudaMonto ? `<p class="suave chica">${t.ayudaMonto}</p>` : ''}
     ${tipo === 'deuda' ? `
       <div class="dos-columnas">
-        ${campoMonto('cuotaMensual', 'Cuota mensual <span class="suave">(opcional)</span>', c.cuotaMensual || 0)}
+        ${campoMonto('cuotaMensual', 'Cuota mensual <span class="suave">(opcional)</span>', c.cuotaMensual || 0, false, moneda)}
         ${campoDia('diaPago', 'Día de pago <span class="suave">(opcional)</span>', c.diaPago || '')}
       </div>` : ''}
     ${c.id || !cuentas.length ? '' : `
@@ -484,11 +595,11 @@ function formularioDeuda(c, tipo) {
             ${cuentas.map((x) => `
               <label class="chip gris chip-cuenta">
                 <input type="radio" name="cuentaPrestamo" value="${x.id}">
-                <span>${escapar(nombreCuenta(x))}<small>${TIPOS_CUENTA[x.tipo].nombre}</small></span>
+                <span>${escapar(nombreCuenta(x))}<small>${TIPOS_CUENTA[x.tipo].nombre}${monedaDe(x) !== 'CLP' ? ` · ${MONEDAS[monedaDe(x)].nombre}` : ''}</small></span>
               </label>`).join('')}
           </div>
         </div>
-        ${campoMonto('montoPrestamo', t.recibido)}
+        ${campoMonto('montoPrestamo', t.recibido, 0, false, moneda)}
         <p class="suave chica">${tipo === 'deuda'
           ? 'La app sumará esa plata al saldo de la cuenta (no es un ingreso: es prestado).'
           : 'La app restará esa plata del saldo de la cuenta (no es un gasto: te la van a devolver).'}</p>
@@ -500,23 +611,30 @@ function conectarFormularioDeuda() {
   form.addEventListener('input', () => { form.querySelector('.hoja-error').textContent = ''; });
   form.addEventListener('change', (evento) => {
     if (evento.target.name === 'esNuevo') form.querySelector('.solo-prestamo').hidden = !evento.target.checked;
+    if (evento.target.name === 'moneda') {
+      for (const campo of [form.saldoHoy, form.cuotaMensual, form.montoPrestamo].filter(Boolean)) {
+        cambiarMonedaCampo(campo, evento.target.value);
+      }
+    }
   });
   form.saldoHoy.dataset.original = form.saldoHoy.value;
 }
 
-function leerFormularioDeuda(form) {
+function leerFormularioDeuda(form, monedaAnterior) {
+  const { moneda, cambio } = leerMoneda(form, monedaAnterior);
   const campos = {
     nombre: form.nombre.value,
     tipo: form.tipoCuenta.value,
+    moneda,
     banco: form.banco.value,
-    cuotaMensual: form.cuotaMensual ? leerMonto(form.cuotaMensual.value) : 0,
+    cuotaMensual: form.cuotaMensual ? leerCampoMonto(form.cuotaMensual) : 0,
     diaPago: form.diaPago ? form.diaPago.value : '',
-    saldoHoy: leerSaldo(form.saldoHoy, false),
+    saldoHoy: leerSaldo(form.saldoHoy, cambio),
   };
   if (form.esNuevo?.checked) {
     campos.prestamo = {
       cuentaId: form.querySelector('[name=cuentaPrestamo]:checked')?.value || '',
-      monto: leerMonto(form.montoPrestamo.value),
+      monto: leerCampoMonto(form.montoPrestamo),
     };
   }
   return campos;
@@ -531,6 +649,7 @@ function hojaAgregarDeuda(tipo) {
     try {
       const cuenta = agregarDeuda(obtener(), leerFormularioDeuda(form));
       guardarYAvisar(`"${nombreCuenta(cuenta)}" agregada.`);
+      actualizarMonedasSiFalta();
       return true;
     } catch (error) {
       errorHoja(error.message);
@@ -549,6 +668,7 @@ function hojaAgregarCuenta() {
     try {
       const cuenta = agregarCuenta(obtener(), leerFormularioCuenta(form));
       guardarYAvisar(`"${nombreCuenta(cuenta)}" agregada.`);
+      actualizarMonedasSiFalta();
       return true;
     } catch (error) {
       errorHoja(error.message);
@@ -591,7 +711,8 @@ function hojaEditarCuenta(id) {
       return true;
     }
     try {
-      actualizarCuenta(datos, id, deuda ? leerFormularioDeuda(form) : leerFormularioCuenta(form, cuenta.tipo));
+      const anterior = monedaDe(cuenta);
+      actualizarCuenta(datos, id, deuda ? leerFormularioDeuda(form, anterior) : leerFormularioCuenta(form, cuenta.tipo, anterior));
       guardarYAvisar('Cambios guardados.');
       return true;
     } catch (error) {
@@ -636,6 +757,8 @@ export function alTocarAjustes(accion, boton) {
   if (accion === 'mes-inicio') hojaMesInicio();
   if (accion === 'agregar-cuenta') hojaAgregarCuenta();
   if (accion === 'agregar-deuda') hojaAgregarDeuda(boton.dataset.tipo);
+  if (accion === 'editar-moneda') hojaMoneda(boton.dataset.moneda);
+  if (accion === 'actualizar-monedas') actualizarMonedas(true);
   if (accion === 'editar-cuenta') hojaEditarCuenta(id);
   if (accion === 'exportar') {
     entregarArchivo(`presupuesto-plus-respaldo-${hoy()}.json`, crearRespaldo(obtener()), 'application/json');

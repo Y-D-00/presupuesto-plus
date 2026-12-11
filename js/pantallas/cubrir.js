@@ -12,6 +12,7 @@ import { agregarMovimiento } from '../movimientos.js';
 import { abrirHoja, errorHoja, avisar, redibujar } from '../ui.js';
 import { pesos, hoy, escapar } from '../util.js';
 import { TIPOS_CUENTA, nombreCuenta, faltanteEnCuenta, cuentasParaCubrir } from '../cuentas.js';
+import { monedaDe, dinero } from '../monedas.js';
 
 /** Cuenta de la que salió plata con este movimiento (o null). */
 function cuentaQueBaja(m) {
@@ -30,6 +31,7 @@ export function ofrecerCubrir(movimiento) {
   if (!falta) return false;
 
   const cuenta = datos.cuentas.find((c) => c.id === id);
+  const pesos = (monto) => dinero(monto, monedaDe(cuenta)); // en la moneda de la cuenta (las opciones usan la misma)
   const nombre = escapar(nombreCuenta(cuenta));
   const opciones = cuentasParaCubrir(datos, id, fecha);
   const detalle = (o) => (o.disponible === null
@@ -60,12 +62,18 @@ export function ofrecerCubrir(movimiento) {
     if (accion !== 'cubrir') return true;
     const desdeId = form.querySelector('[name=cubrirCon]:checked')?.value;
     if (!desdeId) { errorHoja('Elige con qué cuenta lo cubres.'); return false; }
-    const traspaso = agregarMovimiento(datos, {
-      // Con fecha de hoy, para que se descuente bien en las dos cuentas
-      tipo: 'traspaso', fecha, monto: falta, desdeId, haciaId: id, detalle: 'Para cubrir saldo negativo',
-    });
+    let traspaso;
+    try {
+      traspaso = agregarMovimiento(datos, {
+        // Con fecha de hoy, para que se descuente bien en las dos cuentas
+        tipo: 'traspaso', fecha, monto: falta, desdeId, haciaId: id, detalle: 'Para cubrir saldo negativo',
+      });
+    } catch (error) {
+      errorHoja(error.message);
+      return false;
+    }
     const desde = datos.cuentas.find((c) => c.id === desdeId);
-    if (guardar()) avisar(`Listo: ${pesos(traspaso.monto)} de ${nombreCuenta(desde)} a ${nombreCuenta(cuenta)}.`);
+    if (guardar()) avisar(`Listo: ${pesos(falta)} de ${nombreCuenta(desde)} a ${nombreCuenta(cuenta)}.`);
     else avisar('No se pudo guardar. Revisa el espacio del teléfono.');
     redibujar();
     return true;

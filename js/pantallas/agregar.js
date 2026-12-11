@@ -7,6 +7,7 @@ import { agregarMovimiento, describirMovimiento } from '../movimientos.js';
 import { avisar, redibujar } from '../ui.js';
 import { pesos, hoy, nombreMes } from '../util.js';
 import { valorCuota } from '../cuotas.js';
+import { dinero } from '../monedas.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
 import { ofrecerCubrir } from './cubrir.js';
 
@@ -34,11 +35,14 @@ export function alMostrarAgregar(pantalla) {
       recordado.tipo = movimiento.tipo;
       recordado.fecha = movimiento.fecha === hoy() ? null : movimiento.fecha;
       const { tipo, nombre } = describirMovimiento(datos, movimiento);
+      // En dólares o euros: "US$25,99 ($26.746)"
+      const monto = movimiento.montoMoneda
+        ? `${dinero(movimiento.montoMoneda, movimiento.moneda)} (${pesos(movimiento.monto)})` : pesos(movimiento.monto);
       const textos = {
-        ingreso: `Ingreso guardado: ${pesos(movimiento.monto)} de ${nombre}.`,
+        ingreso: `Ingreso guardado: ${monto} de ${nombre}.`,
         gasto: movimiento.cuotas
           ? `Compra guardada: ${movimiento.cuotas} cuotas de ${pesos(valorCuota(movimiento, movimiento.cuotas))} en ${nombre}, desde ${nombreMes(movimiento.primerMes)}.`
-          : `Gasto guardado: ${pesos(movimiento.monto)} en ${nombre}.`,
+          : `Gasto guardado: ${monto} en ${nombre}.`,
         traspaso: `${tipo} guardado: ${pesos(movimiento.monto)}, ${nombre}.`,
       };
       avisar(textos[movimiento.tipo]);

@@ -738,3 +738,10 @@ strong.negativo { white-space: nowrap; }
 .fila-deuda small { color: var(--texto-suave); font-size: 13px; }
 .fila-deuda .boton { margin-top: 8px; }
 .dos-columnas { align-items: end; }
+
+/* ---------- Monedas ---------- */
+.con-signo input[data-moneda="USD"] { padding-left: 50px; }
+.monto-grande .con-signo input[data-moneda="USD"] { padding-left: 66px; }
+.equivalente { margin: -4px 0 8px; }
+.chip input:disabled + span { opacity: .45; }
+.equivalente-fila { display: block; text-align: right; font-weight: 400; font-size: 12px; }

@@ -4,7 +4,8 @@
 
 import { obtener } from '../datos.js';
 import { valorEnMes } from '../plan.js';
-import { campoMonto } from '../ui.js';
+import { campoMonto, leerCampoMonto, cambiarMonedaCampo } from '../ui.js';
+import { MONEDAS, monedaDe, dinero, convertir, valorMoneda, montoParaCampo } from '../monedas.js';
 import { hoy, mesDe, leerMonto, escapar, nombreMes, pesos } from '../util.js';
 import {
   TIPOS_CUENTA, cuentasActivas, nombreCuenta, ultimaCuentaUsada, estadoCuenta, ordenCuentas,
@@ -87,6 +88,7 @@ const textoCuenta = (tipo) => (tipo === 'ingreso' ? '¿Dónde lo recibiste?' : '
 function detalleChip(datos, c) {
   if (c.archivada) return `${TIPOS_CUENTA[c.tipo].nombre} · archivada`;
   const e = estadoCuenta(datos, c, hoy());
+  const pesos = (monto) => dinero(monto, monedaDe(c)); // en la moneda de la cuenta
   if (c.tipo === 'deuda') return e.saldo === null ? 'Deuda' : `Deuda · debes ${pesos(e.debes)}`;
   if (c.tipo === 'porCobrar') return e.saldo === null ? 'Me deben' : `Me deben · ${pesos(e.teDeben)}`;
   const { disponible } = e;
@@ -117,7 +119,8 @@ function opcionesCuenta(elegida, permitirSin, campo = 'cuenta', tipo = 'traspaso
   const botonCuenta = (c) => `
     <label class="chip gris chip-cuenta">
       <input type="radio" name="${campo}" value="${c.id}" ${c.id === elegida ? 'checked' : ''}
-             data-tipo-cuenta="${c.tipo}" data-corte="${c.diaCorte || ''}" data-pago="${c.diaPago || ''}">
+             data-tipo-cuenta="${c.tipo}" data-corte="${c.diaCorte || ''}" data-pago="${c.diaPago || ''}"
+             data-moneda="${monedaDe(c)}">
       <span>${escapar(nombreCuenta(c))}<small>${detalleChip(datos, c)}</small></span>
     </label>`;
   // Una cuenta archivada se muestra solo si este movimiento ya la usa
@@ -185,7 +188,8 @@ function actualizarCuotas(form) {
   const tipo = form.querySelector('[name=tipo]:checked').value;
   const cuenta = form.querySelector('[name=cuenta]:checked');
   const destino = form.querySelector('[name=destino]:checked')?.value || '';
-  const visible = tipo === 'gasto' && cuenta?.dataset.tipoCuenta === 'credito' && !destino.startsWith('f:');
+  const visible = tipo === 'gasto' && cuenta?.dataset.tipoCuenta === 'credito' && !destino.startsWith('f:')
+    && (cuenta.dataset.moneda || 'CLP') === 'CLP';
   caja.hidden = !visible;
   const n = Math.round(Number(form.cuotas.value)) || 1;
   const conCuotas = visible && n > 1;
@@ -203,6 +207,57 @@ function actualizarCuotas(form) {
     : 'En Monto escribe el total que pagarás, con intereses.';
 }
 
+// ---------- Monedas ----------
+
+const monedaElegida = (form, nombre) => form.querySelector(`[name=${nombre}]:checked`)?.dataset.moneda || null;
+
+/**
+ * El monto va en la moneda de la cuenta elegida (en un traspaso, la de origen). Si el traspaso es
+ * entre monedas distintas, aparece "¿Cuánto llegó?". En dólares o euros se muestra cuánto es en pesos.
+ */
+function actualizarMoneda(form) {
+  const datos = obtener();
+  const traspaso = form.querySelector('[name=tipo]:checked').value === 'traspaso';
+  const moneda = traspaso
+    ? (monedaElegida(form, 'desde') || monedaElegida(form, 'hacia') || 'CLP')
+    : (monedaElegida(form, 'cuenta') || 'CLP');
+  const campo = form.monto;
+  const antes = campo.dataset.moneda || 'CLP';
+  if (antes !== moneda) {
+    // Si el monto lo propuso la app (no lo escribiste tú), se convierte a la nueva moneda
+    const valor = leerCampoMonto(campo);
+    const convertido = !campo.dataset.tocado && valor ? convertir(datos, valor, antes, moneda) : null;
+    cambiarMonedaCampo(campo, moneda, convertido);
+  }
+
+  const llega = form.querySelector('.campo-llega');
+  if (llega) {
+    const monedaHacia = monedaElegida(form, 'hacia');
+    const distinta = traspaso && monedaElegida(form, 'desde') && monedaHacia && monedaHacia !== moneda;
+    llega.hidden = !distinta;
+    if (distinta) {
+      cambiarMonedaCampo(form.montoLlega, monedaHacia);
+      llega.querySelector('label').textContent = `¿Cuánto llegó en ${MONEDAS[monedaHacia].nombre.toLowerCase()}?`;
+      if (!form.montoLlega.dataset.tocado) {
+        const propuesto = convertir(datos, leerCampoMonto(campo), moneda, monedaHacia);
+        form.montoLlega.value = propuesto ? montoParaCampo(propuesto, monedaHacia) : '';
+      }
+    }
+  }
+
+  const equivalente = form.querySelector('.equivalente');
+  if (traspaso || moneda === 'CLP') { equivalente.hidden = true; return; }
+  // Al editar se usa el valor de la moneda con que se guardó el movimiento
+  const caja = form.querySelector('.monto-grande');
+  const tasa = caja.dataset.monedaTasa === moneda && Number(caja.dataset.tasa)
+    ? Number(caja.dataset.tasa) : valorMoneda(datos, moneda);
+  const singular = MONEDAS[moneda].singular;
+  equivalente.hidden = false;
+  equivalente.textContent = tasa
+    ? `≈ ${pesos(leerCampoMonto(campo) * tasa)} en pesos (1 ${singular} = $${tasa.toLocaleString('es-CL', { maximumFractionDigits: 2 })})`
+    : `Falta el valor del ${singular} en pesos: anótalo en Ajustes › Monedas.`;
+}
+
 /** HTML del formulario. `m` es el movimiento a editar (o datos iniciales). */
 export function formularioMovimiento(m = {}) {
   const tipo = m.tipo || 'gasto';
@@ -212,13 +267,23 @@ export function formularioMovimiento(m = {}) {
   const tipoBase = traspaso ? 'gasto' : tipo; // lo que se muestra si se cambia a gasto o ingreso
   const cuenta = m.id ? (m.cuentaId || '') : ultimaCuentaUsada(obtener(), tipoBase);
   const permitirSin = Boolean(m.id && !m.cuentaId && !traspaso);
+  // Moneda y monto en la moneda de la cuenta (monto se guarda en pesos; ver monedas.js)
+  const datos = obtener();
+  const monedaDeId = (id) => (id ? monedaDe(datos.cuentas.find((c) => c.id === id)) : null);
+  const moneda = (traspaso ? monedaDeId(m.desdeId) || monedaDeId(m.haciaId) : monedaDeId(cuenta)) || 'CLP';
+  const monto = m.montoMoneda ?? m.montoDesde ?? m.monto ?? 0;
+  const monedaHacia = monedaDeId(m.haciaId);
+  const llega = m.id && traspaso && monedaHacia !== monedaDeId(m.desdeId) ? (m.montoHacia ?? m.monto) : 0;
   const opcionTipo = (valor, texto) =>
     `<label><input type="radio" name="tipo" value="${valor}" ${tipo === valor ? 'checked' : ''}><span>${texto}</span></label>`;
   return `
     <div class="segmentado tres" role="radiogroup" aria-label="Tipo de movimiento">
       ${opcionTipo('gasto', 'Gasto')}${opcionTipo('ingreso', 'Ingreso')}${opcionTipo('traspaso', 'Traspaso')}
     </div>
-    <div class="monto-grande">${campoMonto('monto', 'Monto', m.monto || 0)}</div>
+    <div class="monto-grande" data-tasa="${m.tasa || ''}" data-moneda-tasa="${m.moneda || ''}" data-editando="${m.id ? 'true' : ''}">
+      ${campoMonto('monto', 'Monto', monto, false, moneda)}
+      <p class="suave chica equivalente" hidden></p>
+    </div>
     <div class="solo-movimiento" ${traspaso ? 'hidden' : ''}>
       <div class="campo">
         <label>${tipoBase === 'ingreso' ? '¿Qué ingreso es?' : '¿En qué gastaste?'}</label>
@@ -230,7 +295,13 @@ export function formularioMovimiento(m = {}) {
       </div>
       ${camposCuotas(m)}
     </div>
-    <div class="solo-traspaso" ${traspaso ? '' : 'hidden'}>${camposTraspaso(m)}</div>
+    <div class="solo-traspaso" ${traspaso ? '' : 'hidden'}>
+      ${camposTraspaso(m)}
+      <div class="campo-llega" hidden>
+        ${campoMonto('montoLlega', '¿Cuánto llegó?', llega, false, monedaHacia || 'CLP')}
+        <p class="suave chica">Escribe lo que realmente llegó: el banco o la casa de cambio usa su propio valor.</p>
+      </div>
+    </div>
     <div class="campo">
       <label for="campo-fecha">Fecha</label>
       <input id="campo-fecha" name="fecha" type="date" value="${fecha}" required>
@@ -244,10 +315,16 @@ export function formularioMovimiento(m = {}) {
 /** Hace que el formulario reaccione: cambiar tipo o fecha actualiza las opciones, y elegir un gasto fijo o ingreso propone su monto. */
 export function conectarFormulario(form) {
   const borrarError = () => { const caja = form.querySelector('.hoja-error'); if (caja) caja.textContent = ''; };
+  // Al editar, el monto guardado es tuyo: no se convierte solo si cambias de cuenta
+  if (form.querySelector('.monto-grande')?.dataset.editando === 'true') {
+    form.monto.dataset.tocado = 'true';
+    if (form.montoLlega) form.montoLlega.dataset.tocado = 'true';
+  }
   form.addEventListener('input', (evento) => {
     borrarError();
-    if (evento.target.name === 'primerMes') evento.target.dataset.tocado = 'true';
+    if (['primerMes', 'monto', 'montoLlega'].includes(evento.target.name)) evento.target.dataset.tocado = 'true';
     actualizarCuotas(form);
+    actualizarMoneda(form);
   });
   form.addEventListener('change', (evento) => {
     borrarError();
@@ -276,13 +353,14 @@ export function conectarFormulario(form) {
       caja.querySelector('label').textContent = textoCuenta(campo.value);
       caja.querySelector('.opciones-cuenta').innerHTML = opcionesCuenta(propuesta, permitirSin, 'cuenta', campo.value);
     }
-    if (campo.name === 'destino' && !leerMonto(form.monto.value)) {
+    if (campo.name === 'destino' && !leerMonto(form.monto.value) && (form.monto.dataset.moneda || 'CLP') === 'CLP') {
       const propuesto = Number(campo.dataset.monto);
       if (propuesto > 0) form.monto.value = propuesto.toLocaleString('es-CL');
     }
   });
-  // Después de cada cambio se revisan las cuotas (va al final, cuando ya se redibujaron las opciones)
-  form.addEventListener('change', () => actualizarCuotas(form));
+  // Después de cada cambio se revisan la moneda y las cuotas (va al final, cuando ya se redibujaron las opciones)
+  form.addEventListener('change', () => { actualizarMoneda(form); actualizarCuotas(form); });
+  actualizarMoneda(form);
   actualizarCuotas(form);
 }
 
@@ -293,13 +371,14 @@ export function leerFormularioMovimiento(form) {
   const campos = {
     tipo,
     fecha: form.fecha.value,
-    monto: leerMonto(form.monto.value),
+    monto: leerCampoMonto(form.monto), // en la moneda de la cuenta
     detalle: form.detalle.value,
   };
   if (tipo === 'traspaso') {
     if (!form.querySelector('[name=desde]')) throw new Error('Para un traspaso necesitas al menos dos cuentas (agrégalas en Ajustes).');
     campos.desdeId = form.querySelector('[name=desde]:checked')?.value || '';
     campos.haciaId = form.querySelector('[name=hacia]:checked')?.value || '';
+    if (!form.querySelector('.campo-llega').hidden) campos.montoLlega = leerCampoMonto(form.montoLlega);
     return campos;
   }
   const cuenta = form.querySelector('[name=cuenta]:checked')?.value || '';

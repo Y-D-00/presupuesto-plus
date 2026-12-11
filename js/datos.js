@@ -26,10 +26,12 @@ export const VERSION_DATOS = 1;
  *                categoriaId | fijoId | ingresoId (o null si es "Otro ingreso"),
  *                cuentaId (opcional: con qué cuenta o tarjeta se pagó o dónde llegó),
  *                desdeId, haciaId (solo traspasos: de qué cuenta sale y a cuál llega),
+ *                moneda, montoMoneda, tasa, montoDesde, montoHacia (en dólares o euros; monto va en pesos, ver monedas.js),
  *                cuotas, primerMes:'AAAA-MM' (solo compras en cuotas; monto = total a pagar) }]
  * cuentas     [{ id, nombre, tipo:'debito'|'credito'|'efectivo'|'ahorro', banco, ultimos4,
  *                (también 'deuda' | 'porCobrar': deudas y lo que te deben, ver cuentas.js)
  *                diaCorte, diaPago, cupo (solo crédito), cuotaMensual, diaPago (deuda, opcionales), archivada,
+ *                moneda ('USD' | 'EUR'; si no está, pesos),
  *                saldoInicial, fechaSaldo, momentoSaldo (opcional: saldo anotado y cuándo;
  *                en crédito es negativo = lo usado) }]
  * objetivos   [{ id, nombre, meta, inicial, fechaLimite:'AAAA-MM', porcentaje }]
@@ -45,6 +47,7 @@ export function datosVacios() {
     metaAhorro: { valores: [], ajustes: {} },
     movimientos: [],
     cuentas: [],
+    monedas: {},   // valor del dólar y del euro: { USD: { valor, fecha, fuente }, EUR: {...} }
     objetivos: [
       { id: 'emergencia', nombre: 'Fondo de emergencia', meta: 0, inicial: 0, fechaLimite: null, porcentaje: 0 },
       { id: 'viaje', nombre: 'Viaje', meta: 0, inicial: 0, fechaLimite: null, porcentaje: 0 },

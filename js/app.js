@@ -7,7 +7,7 @@ import { aplicarTema } from './tema.js';
 import { sumarMeses } from './util.js';
 import { estado, avisar } from './ui.js';
 import { dibujarResumen, alMostrarResumen, alTocarResumen } from './pantallas/resumen.js';
-import { dibujarAjustes, alTocarAjustes } from './pantallas/ajustes.js';
+import { dibujarAjustes, alTocarAjustes, actualizarMonedasSiFalta } from './pantallas/ajustes.js';
 import { dibujarAgregar, alMostrarAgregar } from './pantallas/agregar.js';
 import { dibujarMovimientos, alTocarMovimientos } from './pantallas/movimientos.js';
 import { dibujarObjetivos, alTocarObjetivos } from './pantallas/objetivos.js';
@@ -85,3 +85,6 @@ mostrar();
 if (!sePuedeGuardar()) avisar('Atención: este navegador no permite guardar datos.');
 pedirAlmacenamientoPersistente();
 registrarModoSinInternet();
+// Si tienes cuentas en dólares o euros, busca el valor de hoy (una vez al día, solo con internet)
+actualizarMonedasSiFalta();
+window.addEventListener('online', actualizarMonedasSiFalta);

@@ -9,10 +9,12 @@
 import { nuevoId, mesDe } from './util.js';
 import { asegurarMesInicio } from './plan.js';
 import { nombreCuenta } from './cuentas.js';
+import { MONEDAS_EXTRANJERAS, convertirMontos } from './monedas.js';
 
 /** Revisa y ordena los campos de un movimiento. Lanza un error con explicación si falta algo. */
 export function limpiarMovimiento({
   tipo, fecha, monto, detalle, categoriaId, fijoId, ingresoId, cuentaId, desdeId, haciaId, cuotas, primerMes,
+  moneda, montoMoneda, tasa, montoDesde, montoHacia,
 }) {
   if (!['gasto', 'ingreso', 'traspaso'].includes(tipo)) throw new Error('Elige si es gasto, ingreso o traspaso.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) throw new Error('Elige una fecha.');
@@ -20,12 +22,24 @@ export function limpiarMovimiento({
   if (montoEntero <= 0) throw new Error('Escribe un monto mayor que cero.');
 
   const resultado = { tipo, fecha, monto: montoEntero, detalle: String(detalle || '').trim() };
+  // Montos en otra moneda (ver monedas.js): monto queda en pesos y estos en dólares o euros
+  const enMoneda = {};
+  if (moneda !== undefined) {
+    if (!MONEDAS_EXTRANJERAS.includes(moneda)) throw new Error('Moneda desconocida.');
+    enMoneda.moneda = moneda;
+  }
+  for (const [campo, valor] of Object.entries({ montoMoneda, tasa, montoDesde, montoHacia })) {
+    if (valor === undefined) continue;
+    if (!(Number(valor) > 0)) throw new Error('Escribe un monto mayor que cero.');
+    enMoneda[campo] = Number(valor);
+  }
   if (tipo === 'traspaso') {
     if (!desdeId) throw new Error('Elige de qué cuenta sale la plata.');
     if (!haciaId) throw new Error('Elige a qué cuenta llega la plata.');
     if (desdeId === haciaId) throw new Error('Elige dos cuentas distintas.');
-    return { ...resultado, desdeId, haciaId };
+    return { ...resultado, desdeId, haciaId, ...enMoneda };
   }
+  Object.assign(resultado, enMoneda);
   if (tipo === 'ingreso') {
     resultado.ingresoId = ingresoId || null; // null = "Otro ingreso"
   } else if (fijoId) {
@@ -49,8 +63,12 @@ export function limpiarMovimiento({
   return resultado;
 }
 
+/**
+ * `campos.monto` va en la moneda de la cuenta (en un traspaso, la de origen); si el traspaso es
+ * entre monedas distintas, `campos.montoLlega` va en la de destino. Ver convertirMontos en monedas.js.
+ */
 export function agregarMovimiento(datos, campos) {
-  const movimiento = { id: nuevoId(), creado: Date.now(), ...limpiarMovimiento(campos) };
+  const movimiento = { id: nuevoId(), creado: Date.now(), ...limpiarMovimiento(convertirMontos(datos, campos)) };
   datos.movimientos.push(movimiento);
   asegurarMesInicio(datos);
   return movimiento;
@@ -60,7 +78,7 @@ export function actualizarMovimiento(datos, id, campos) {
   const indice = datos.movimientos.findIndex((m) => m.id === id);
   if (indice < 0) throw new Error('Ese movimiento ya no existe.');
   const anterior = datos.movimientos[indice];
-  datos.movimientos[indice] = { id, creado: anterior.creado, ...limpiarMovimiento(campos) };
+  datos.movimientos[indice] = { id, creado: anterior.creado, ...limpiarMovimiento(convertirMontos(datos, campos, anterior)) };
   return datos.movimientos[indice];
 }
 

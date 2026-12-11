@@ -13,6 +13,7 @@ import {
 } from '../util.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
 import { TIPOS_CUENTA, gastoPorCuenta, resumenCuentas, nombreCuenta, estadoCuenta } from '../cuentas.js';
+import { MONEDAS, monedaDe, dinero, aPesos } from '../monedas.js';
 import { ofrecerCubrir } from './cubrir.js';
 import { cuotasPorPagar } from '../cuotas.js';
 
@@ -32,18 +33,27 @@ function selectorVista() {
 
 // ---------- Vista de cuentas ----------
 
+/** Dólares o euros: debajo de la cifra, cuánto es en pesos al valor de hoy. */
+function equivalenteEnPesos(monto, moneda) {
+  if (moneda === 'CLP') return '';
+  const valor = aPesos(obtener(), monto, moneda);
+  return valor === null ? '' : `<small class="suave equivalente-fila">≈ ${pesos(valor)}</small>`;
+}
+
 function filaCuentaDisponible(f) {
   const c = f.cuenta;
-  const tipo = TIPOS_CUENTA[c.tipo].nombre;
+  const moneda = monedaDe(c);
+  const pesos = (monto) => dinero(monto, moneda); // en la moneda de la cuenta
+  const tipo = TIPOS_CUENTA[c.tipo].nombre + (moneda === 'CLP' ? '' : ` · ${MONEDAS[moneda].nombre}`);
   let detalle = tipo;
   let cifra = '<span class="suave chica">Sin saldo</span>';
   if (f.saldo !== null && c.tipo === 'credito') {
     detalle = `${tipo} · usado ${pesos(f.usado)}${f.cupo ? ` de ${pesos(f.cupo)}` : ''}`;
     cifra = f.disponible === null
       ? '<span class="suave chica">Sin cupo anotado</span>'
-      : `<span class="monto-fila ${f.disponible < 0 ? 'negativo' : ''}"><small class="suave">Disp.</small> ${pesos(f.disponible)}</span>`;
+      : `<span class="monto-fila ${f.disponible < 0 ? 'negativo' : ''}"><small class="suave">Disp.</small> ${pesos(f.disponible)}${equivalenteEnPesos(f.disponible, moneda)}</span>`;
   } else if (f.saldo !== null) {
-    cifra = `<span class="monto-fila ${f.saldo < 0 ? 'negativo' : ''}">${pesos(f.saldo)}</span>`;
+    cifra = `<span class="monto-fila ${f.saldo < 0 ? 'negativo' : ''}">${pesos(f.saldo)}${equivalenteEnPesos(f.saldo, moneda)}</span>`;
   }
   return `
     <li>
@@ -105,6 +115,8 @@ function tarjetaAhorroReal(r) {
 
 function filaDeuda(f) {
   const c = f.cuenta;
+  const moneda = monedaDe(c);
+  const pesos = (monto) => dinero(monto, moneda); // en la moneda de la deuda
   const debo = c.tipo === 'deuda';
   const detalle = [
     c.banco ? escapar(c.banco) : '',
@@ -117,7 +129,7 @@ function filaDeuda(f) {
     <li class="fila-deuda">
       <div class="fila">
         <span><strong>${escapar(nombreCuenta(c))}</strong>${detalle ? `<small>${detalle}</small>` : ''}</span>
-        ${monto === null ? '<span class="suave chica">Sin monto</span>' : `<span class="monto-fila">${pesos(monto)}</span>`}
+        ${monto === null ? '<span class="suave chica">Sin monto</span>' : `<span class="monto-fila">${pesos(monto)}${equivalenteEnPesos(monto, moneda)}</span>`}
       </div>
       ${terminada
         ? `<p class="nota sin-margen">${debo ? '¡Pagada! Puedes archivarla en Ajustes.' : '¡Te pagaron todo! Puedes archivarla en Ajustes.'}</p>`
@@ -205,6 +217,11 @@ function dibujarCuentas() {
     ${r.sinSaldo.length ? `
       <p class="nota">${r.sinSaldo.length === 1 ? 'Una cuenta no tiene' : `${r.sinSaldo.length} cuentas no tienen`} saldo anotado y no se suma.
         Anótalo en <a href="#ajustes">Ajustes › Cuentas y tarjetas</a>.</p>` : ''}
+    ${r.sinValor.length ? `
+      <p class="nota">Falta el valor del dólar o del euro, así que ${r.sinValor.length === 1 ? 'una cuenta no se suma' : `${r.sinValor.length} cuentas no se suman`}
+        a los totales. Abre la app con internet o anótalo en <a href="#ajustes">Ajustes › Monedas</a>.</p>` : ''}
+    ${datos.cuentas.some((c) => !c.archivada && monedaDe(c) !== 'CLP') ? `
+      <p class="nota">Los totales están en pesos: las cuentas en dólares o euros se suman al valor de hoy.</p>` : ''}
     <p class="nota">Para mover plata entre cuentas o pagar la tarjeta, usa Agregar › Traspaso.
       Las deudas y lo que te deben se agregan en Ajustes.</p>`;
 }
