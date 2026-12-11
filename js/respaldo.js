@@ -83,8 +83,9 @@ function esIPhone() {
  * En iPhone abre el menú "Compartir" (desde ahí: "Guardar en Archivos").
  * En el computador lo descarga.
  */
-export async function entregarArchivo(nombre, texto, tipo) {
-  const archivo = new File([texto], nombre, { type: tipo });
+export async function entregarArchivo(nombre, contenido, tipo) {
+  // contenido: texto (respaldo, CSV) o bytes (Excel)
+  const archivo = new File([contenido], nombre, { type: tipo });
   if (esIPhone() && navigator.canShare && navigator.canShare({ files: [archivo] })) {
     try {
       await navigator.share({ files: [archivo], title: nombre });

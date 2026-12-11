@@ -8,6 +8,7 @@ import {
   eliminarDesde, movimientosDelItem, cambiarMeta, valorEnMes,
 } from '../plan.js';
 import { crearRespaldo, leerRespaldo, movimientosACSV, entregarArchivo } from '../respaldo.js';
+import { archivoExcel } from '../exportar.js';
 import {
   estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar,
   campoTexto, campoMonto, campoDia, leerCampoMonto, cambiarMonedaCampo, campoElegirMoneda,
@@ -23,7 +24,7 @@ import {
   reactivarCuenta, movimientosDeCuenta, estadoCuenta, esDeuda, agregarDeuda, ordenCuentas, cuentasActivas,
 } from '../cuentas.js';
 
-export const VERSION_APP = '1.6';
+export const VERSION_APP = '1.7';
 
 const SECCIONES = {
   ingresos: {
@@ -290,13 +291,22 @@ export function dibujarAjustes() {
     </section>
 
     <section class="tarjeta">
+      <h2>Exportar para Excel</h2>
+      <p class="suave">Un archivo con pestañas: movimientos, resumen por mes, plan vs real, cuentas y deudas,
+        cuotas, plan del mes y objetivos. Se abre en Excel, Numbers o Google Sheets.</p>
+      <div class="botones-columna">
+        <button type="button" class="boton ancho verde" data-accion="excel">Exportar todo a Excel</button>
+        <button type="button" class="boton ancho secundario" data-accion="csv">Solo movimientos (CSV)</button>
+      </div>
+    </section>
+
+    <section class="tarjeta">
       <h2>Respaldo de datos</h2>
       <p class="suave">Tus datos están solo en este teléfono. Guarda un respaldo de vez en cuando
         (por ejemplo en Archivos o iCloud Drive) por si cambias o pierdes el teléfono.</p>
       <div class="botones-columna">
         <button type="button" class="boton ancho lila" data-accion="exportar">Exportar respaldo</button>
         <button type="button" class="boton ancho secundario" data-accion="importar">Importar respaldo</button>
-        <button type="button" class="boton ancho verde" data-accion="csv">Exportar movimientos (CSV)</button>
       </div>
     </section>
 
@@ -769,6 +779,10 @@ export function alTocarAjustes(accion, boton) {
     datos.tema = temaValido(boton.dataset.tema);
     aplicarTema(datos.tema);
     guardarYAvisar(`Tema ${TEMAS.find((t) => t.id === datos.tema).nombre} aplicado.`);
+  }
+  if (accion === 'excel') {
+    entregarArchivo(`presupuesto-plus-${hoy()}.xlsx`, archivoExcel(obtener(), hoy()),
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }
   if (accion === 'csv') {
     entregarArchivo(`presupuesto-plus-movimientos-${hoy()}.csv`, movimientosACSV(obtener()), 'text/csv');

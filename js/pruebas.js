@@ -24,6 +24,8 @@ import { primerMesCuota, valorCuota, gastosDelMes, cuotasPorPagar } from './cuot
 import {
   dinero, leerMontoMoneda, formatoAlEscribir, fijarValorMoneda, faltaActualizar, actualizarValores, convertir,
 } from './monedas.js';
+import { crc32, columna, fechaExcel, crearXlsx } from './xlsx.js';
+import { hojasDelLibro, mesesDelLibro } from './exportar.js';
 
 // ---------- Mini herramienta de pruebas ----------
 
@@ -835,6 +837,73 @@ prueba('El valor del día se busca en internet solo si usas otra moneda (y si fa
   igual([pedidos.length, d.monedas.USD, d.monedas.EUR.valor], [2, { valor: 1000, fecha: HOY, fuente: 'open.er-api.com' }, 1250]);
   igual(faltaActualizar(d, HOY), false);
   igual(await actualizarValores(d, HOY, async () => { throw new Error('sin conexión'); }), false);
+});
+
+grupo('Exportar a Excel');
+/** Lee un zip sin compresión (como el que crea la app) → { nombre: texto } */
+function leerZip(bytes) {
+  const vista = new DataView(bytes.buffer);
+  const archivos = {};
+  let i = 0;
+  while (vista.getUint32(i, true) === 0x04034b50) {
+    const tamano = vista.getUint32(i + 18, true);
+    const largoNombre = vista.getUint16(i + 26, true);
+    const nombre = new TextDecoder().decode(bytes.slice(i + 30, i + 30 + largoNombre));
+    const inicio = i + 30 + largoNombre;
+    archivos[nombre] = new TextDecoder().decode(bytes.slice(inicio, inicio + tamano));
+    if (crc32(bytes.slice(inicio, inicio + tamano)) !== vista.getUint32(i + 14, true)) throw new Error(`CRC malo en ${nombre}`);
+    i = inicio + tamano;
+  }
+  return archivos;
+}
+
+prueba('Letras de columna, fechas de Excel y código de control del zip', () => {
+  igual([columna(0), columna(25), columna(26), columna(701), columna(702)], ['A', 'Z', 'AA', 'ZZ', 'AAA']);
+  igual([fechaExcel('1900-03-01'), fechaExcel('2026-12-07')], [61, 46363]);
+  igual(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+});
+prueba('El archivo .xlsx tiene sus partes y cada hoja con números, fechas y textos seguros', () => {
+  const bytes = crearXlsx([
+    { nombre: 'Prueba: [uno]', filas: [['Fecha', 'Texto', 'Monto'], [{ v: '2026-12-07', estilo: 'fecha' }, 'Pan & <"light">', { v: 1500, estilo: 'pesos' }], [null, '', 2.5]] },
+    { nombre: 'Dos', filas: [['A']] },
+  ]);
+  const archivos = leerZip(bytes);
+  igual(Object.keys(archivos), ['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels',
+    'xl/styles.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']);
+  igual(archivos['xl/workbook.xml'].includes('<sheet name="Prueba   uno " sheetId="1" r:id="rId1"/>'), true);
+  const hoja = archivos['xl/worksheets/sheet1.xml'];
+  igual(hoja.includes('<c r="A2" s="4"><v>46363</v></c>'), true, 'fecha');
+  igual(hoja.includes('Pan &amp; &lt;&quot;light&quot;&gt;'), true, 'texto');
+  igual(hoja.includes('<c r="C2" s="2"><v>1500</v></c>'), true, 'pesos');
+  igual(hoja.includes('<row r="3"><c r="C3"><v>2.5</v></c></row>'), true, 'celdas vacías');
+  igual(hoja.includes('<c r="A1" s="1" t="inlineStr">'), true, 'encabezado en negrita');
+});
+prueba('El libro trae todas las pestañas con los datos del presupuesto', () => {
+  const d = ejemplo();
+  d.movimientos.push(mov('gasto', '2026-12-05', 300000, { categoriaId: 'super', cuotas: 3, primerMes: '2027-01' }));
+  const hojas = hojasDelLibro(d, HOY);
+  igual(hojas.map((h) => h.nombre), ['Movimientos', 'Resumen por mes', 'Plan vs real', 'Cuentas', 'Cuotas',
+    'Plan diciembre 2026', 'Objetivos']);
+  igual(mesesDelLibro(d, HOY), ['2026-10', '2026-11', '2026-12']);
+  const [movs, resumen, , , cuotas] = hojas;
+  igual(movs.filas.length, d.movimientos.length + 1);
+  // Diciembre: ingresos 1.000.000 − gastos (50.000 + 130.000; la compra en cuotas parte en enero) = 820.000
+  const diciembre = resumen.filas.find((f) => f[0]?.v === '2026-12');
+  igual([diciembre[2].v, diciembre[7].v, diciembre[8].v], [1000000, 180000, 820000]);
+  igual(resumen.filas.at(-1)[0].v, 'Total');
+  igual([cuotas.filas[1][5], cuotas.filas[1][6].v, cuotas.filas[1][9].v], [3, 100000, 300000]);
+});
+prueba('La pestaña Cuentas muestra cada saldo, los totales en pesos y el ahorro real', () => {
+  const d = conSaldos();
+  fijarValorMoneda(d, 'USD', 1000, 'manual', HOY);
+  d.cuentas.push({ id: 'usd', nombre: 'Dólares', tipo: 'ahorro', banco: '', ultimos4: '', moneda: 'USD',
+    archivada: false, saldoInicial: 100.5, fechaSaldo: HOY, momentoSaldo: MEDIODIA.getTime() });
+  const hoja = hojasDelLibro(d, HOY).find((h) => h.nombre === 'Cuentas');
+  const fila = (nombre) => hoja.filas.find((f) => (f[0]?.v ?? f[0]) === nombre);
+  igual([fila('Visa ····1234')[5].v, fila('Visa ····1234')[7].v], [-300000, 700000]);
+  igual([fila('Dólares')[4], fila('Dólares')[5], fila('Dólares')[8].v], ['Dólares', { v: 100.5, estilo: 'decimal' }, 100500]);
+  // Tu plata: 500.000 + 20.000 + 800.000 + 100.500; ahorro real: menos 300.000 de la tarjeta
+  igual([fila('Tu plata (débito, efectivo y ahorro)')[1].v, fila('Ahorro real')[1].v], [1420500, 1120500]);
 });
 
 // ---------- Mostrar resultados ----------
