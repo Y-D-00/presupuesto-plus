@@ -25,7 +25,8 @@ export const VERSION_DATOS = 1;
  * movimientos [{ id, creado, tipo:'gasto'|'ingreso'|'traspaso', fecha:'AAAA-MM-DD', monto, detalle,
  *                categoriaId | fijoId | ingresoId (o null si es "Otro ingreso"),
  *                cuentaId (opcional: con qué cuenta o tarjeta se pagó o dónde llegó),
- *                desdeId, haciaId (solo traspasos: de qué cuenta sale y a cuál llega) }]
+ *                desdeId, haciaId (solo traspasos: de qué cuenta sale y a cuál llega),
+ *                cuotas, primerMes:'AAAA-MM' (solo compras en cuotas; monto = total a pagar) }]
  * cuentas     [{ id, nombre, tipo:'debito'|'credito'|'efectivo'|'ahorro', banco, ultimos4,
  *                diaCorte, diaPago, cupo (solo crédito), archivada,
  *                saldoInicial, fechaSaldo, momentoSaldo (opcional: saldo anotado y cuándo;

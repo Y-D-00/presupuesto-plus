@@ -19,7 +19,7 @@ import {
   reactivarCuenta, movimientosDeCuenta, estadoCuenta,
 } from '../cuentas.js';
 
-export const VERSION_APP = '1.3';
+export const VERSION_APP = '1.4';
 
 const SECCIONES = {
   ingresos: {

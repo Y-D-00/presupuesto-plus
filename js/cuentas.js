@@ -15,7 +15,8 @@
 // disponible es el cupo menos lo usado.
 // ============================================================
 
-import { nuevoId, mesDe, hoy } from './util.js';
+import { nuevoId, hoy } from './util.js';
+import { gastosDelMes } from './cuotas.js';
 
 export const TIPOS_CUENTA = {
   debito: { nombre: 'Débito', ejemplo: 'Cuenta corriente, cuenta vista o RUT' },
@@ -161,7 +162,7 @@ export function ultimaCuentaUsada(datos, tipo) {
  * cuentas: cada cuenta con gastos ese mes, de mayor a menor.
  */
 export function gastoPorCuenta(datos, mes) {
-  const gastos = datos.movimientos.filter((m) => m.tipo === 'gasto' && mesDe(m.fecha) === mes);
+  const gastos = gastosDelMes(datos, mes); // en compras en cuotas, la cuota de ese mes
   const porTipo = { debito: 0, credito: 0, efectivo: 0, ahorro: 0, sinCuenta: 0 };
   const porCuenta = new Map();
   for (const m of gastos) {

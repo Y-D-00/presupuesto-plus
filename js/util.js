@@ -54,6 +54,13 @@ export function sumarMeses(mes, cantidad) {
   return `${Math.floor(total / 12)}-${dosDigitos((total % 12) + 1)}`;
 }
 
+/** Cantidad de meses entre dos meses: mesesEntre('2026-12', '2027-02') → 2 */
+export function mesesEntre(desde, hasta) {
+  const [a1, m1] = desde.split('-').map(Number);
+  const [a2, m2] = hasta.split('-').map(Number);
+  return (a2 - a1) * 12 + (m2 - m1);
+}
+
 /** Cantidad de días que tiene un mes: '2027-02' → 28 */
 export function diasDelMes(mes) {
   const [a, m] = mes.split('-').map(Number);

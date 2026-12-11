@@ -7,6 +7,7 @@ import { adaptar } from './datos.js';
 import { hoy } from './util.js';
 import { describirMovimiento } from './movimientos.js';
 import { TIPOS_CUENTA, nombreCuenta } from './cuentas.js';
+import { valorCuota } from './cuotas.js';
 
 const MARCA = 'presupuesto-plus';
 // También acepta respaldos de la versión sencilla, para traer tus datos.
@@ -43,14 +44,17 @@ function celda(valor) {
 
 /** Texto CSV con todos los movimientos, separados por punto y coma. */
 export function movimientosACSV(datos) {
-  const filas = [['Fecha', 'Tipo', 'Categoría', 'Detalle', 'Monto', 'Cuenta', 'Tipo de cuenta', 'Banco']];
+  const filas = [['Fecha', 'Tipo', 'Categoría', 'Detalle', 'Monto', 'Cuenta', 'Tipo de cuenta', 'Banco',
+    'Cuotas', 'Valor cuota', 'Primera cuota']];
   const ordenados = [...datos.movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha));
   for (const m of ordenados) {
     const { tipo, nombre } = describirMovimiento(datos, m);
     // En un traspaso, la cuenta es la de donde sale la plata (la de destino va en la categoría)
     const cuenta = datos.cuentas.find((c) => c.id === (m.cuentaId ?? m.desdeId));
     filas.push([m.fecha, tipo, nombre, m.detalle || '', Math.round(m.monto),
-      cuenta ? nombreCuenta(cuenta) : '', cuenta ? TIPOS_CUENTA[cuenta.tipo].nombre : '', cuenta?.banco || '']);
+      cuenta ? nombreCuenta(cuenta) : '', cuenta ? TIPOS_CUENTA[cuenta.tipo].nombre : '', cuenta?.banco || '',
+      // Compras en cuotas: Monto es el total; aquí van el número de cuotas, su valor y el mes de la primera
+      m.cuotas || '', m.cuotas ? valorCuota(m, m.cuotas) : '', m.primerMes || '']);
   }
   // El carácter inicial (BOM) hace que Excel muestre bien los tildes y la ñ.
   return '﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n') + '\r\n';

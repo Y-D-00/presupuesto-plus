@@ -19,6 +19,7 @@ import {
   mesesEntre, diasQueQuedan, totalesDelMes, categoriasDelMes, puedoGastar, estadoFijos,
   ahorroConfirmado, resumenDelMes, vistaAnual, sumaPorcentajes, progresoObjetivos, gastoPorAsignacion, planVsReal,
 } from './calculos.js';
+import { primerMesCuota, valorCuota, gastosDelMes, cuotasPorPagar } from './cuotas.js';
 
 // ---------- Mini herramienta de pruebas ----------
 
@@ -419,7 +420,7 @@ prueba('Datos de una versión futura no se cargan (para no dañarlos)', () => {
 prueba('CSV con punto y coma, comillas escapadas y tildes', () => {
   const d = ejemplo();
   d.movimientos = [mov('gasto', '2026-12-02', 5000, { categoriaId: 'super', detalle: 'Pan; "light"' })];
-  igual(movimientosACSV(d), '﻿Fecha;Tipo;Categoría;Detalle;Monto;Cuenta;Tipo de cuenta;Banco\r\n2026-12-02;Gasto;Supermercado;"Pan; ""light""";5000;;;\r\n');
+  igual(movimientosACSV(d), '﻿Fecha;Tipo;Categoría;Detalle;Monto;Cuenta;Tipo de cuenta;Banco;Cuotas;Valor cuota;Primera cuota\r\n2026-12-02;Gasto;Supermercado;"Pan; ""light""";5000;;;;;;\r\n');
 });
 
 grupo('Cuentas y tarjetas');
@@ -493,7 +494,7 @@ prueba('El movimiento guarda su cuenta y el CSV la muestra', () => {
   igual('cuentaId' in limpiarMovimiento({ tipo: 'gasto', fecha: HOY, monto: 5, categoriaId: 'super' }), false);
   const d = conCuentas();
   d.movimientos = [mov('gasto', '2026-12-02', 5000, { categoriaId: 'super', cuentaId: 'visa' })];
-  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-02;Gasto;Supermercado;;5000;Visa ····1234;Crédito;Banco Uno');
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-02;Gasto;Supermercado;;5000;Visa ····1234;Crédito;Banco Uno;;;');
 });
 prueba('Datos sin cuentas (versión anterior) quedan con la lista vacía', () => {
   const { cuentas, ...antiguos } = datosVacios();
@@ -595,7 +596,65 @@ prueba('Cambiar el saldo de una cuenta lo vuelve a anotar desde ese momento; vac
 prueba('El CSV muestra los traspasos con la cuenta de origen y la de destino', () => {
   const d = conSaldos();
   d.movimientos.push(mov('traspaso', '2026-12-08', 6000, { desdeId: 'ahorro', haciaId: 'billetera' }));
-  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Traspaso;Ahorro → Billetera;;6000;Ahorro;Ahorro;Banco Dos');
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Traspaso;Ahorro → Billetera;;6000;Ahorro;Ahorro;Banco Dos;;;');
+});
+
+grupo('Compras en cuotas');
+// Compra de $300.000 en 3 cuotas con la Visa (corte 20, pago 5) el 8 de diciembre: 1ª cuota en enero.
+function conCuotas() {
+  const d = conSaldos();
+  d.movimientos.push(mov('gasto', '2026-12-08', 300000,
+    { categoriaId: 'super', cuentaId: 'visa', cuotas: 3, primerMes: '2027-01' }));
+  return d;
+}
+prueba('El mes de la primera cuota sale de la fecha de corte y el día de pago', () => {
+  igual(primerMesCuota('2026-12-08', 20, 5), '2027-01');   // antes del corte: estado de diciembre, se paga el 5 de enero
+  igual(primerMesCuota('2026-12-20', 20, 5), '2027-01');   // el mismo día del corte todavía entra
+  igual(primerMesCuota('2026-12-25', 20, 5), '2027-02');   // después del corte: estado de enero, se paga en febrero
+  igual(primerMesCuota('2026-12-03', 5, 25), '2026-12');   // corte 5 y pago 25: se paga el mismo mes
+  igual(primerMesCuota('2026-12-10', 5, 25), '2027-01');
+});
+prueba('Las cuotas suman exactamente el total (la primera lleva los pesos que sobran)', () => {
+  const m = { monto: 100000, cuotas: 3 };
+  igual([valorCuota(m, 1), valorCuota(m, 2), valorCuota(m, 3)], [33334, 33333, 33333]);
+});
+prueba('Cada cuota cuenta como gasto en su mes, no el total en el mes de la compra', () => {
+  const d = conCuotas();
+  igual(totalesDelMes(d, '2026-12').gastos, 0);
+  igual(['2027-01', '2027-02', '2027-03', '2027-04'].map((mes) => totalesDelMes(d, mes).gastos), [100000, 100000, 100000, 0]);
+  igual(categoriasDelMes(d, '2027-02').find((c) => c.id === 'super').gastado, 100000);
+  igual(gastosDelMes(d, '2027-03')[0].cuota, 3);
+  igual(gastoPorCuenta(d, '2027-01').porTipo.credito, 100000);
+});
+prueba('El cupo de la tarjeta baja por el total el día de la compra', () => {
+  const d = conCuotas();
+  igual(estadoCuenta(d, cuenta(d, 'visa'), '2026-12-08').disponible, 700000 - 300000);
+});
+prueba('Revisar los datos de una compra en cuotas', () => {
+  const base = { tipo: 'gasto', fecha: '2026-12-08', monto: 300000, categoriaId: 'super' };
+  igual(limpiarMovimiento({ ...base, cuotas: '3', primerMes: '2027-01' }).cuotas, 3);
+  igual('cuotas' in limpiarMovimiento({ ...base, cuotas: 1, primerMes: '2027-01' }), false);   // 1 cuota = sin cuotas
+  lanzaError(() => limpiarMovimiento({ ...base, categoriaId: null, fijoId: 'arriendo', cuotas: 3, primerMes: '2027-01' }), 'gastos fijos');
+  lanzaError(() => limpiarMovimiento({ ...base, cuotas: 3, primerMes: '2026-11' }), 'antes del mes');
+  lanzaError(() => limpiarMovimiento({ ...base, cuotas: 3 }), 'primera cuota');
+  lanzaError(() => limpiarMovimiento({ ...base, cuotas: 61, primerMes: '2027-01' }), 'entre 1 y 60');
+});
+prueba('Cuotas por pagar: cuántas quedan, cuánto falta y cuánto suman los próximos meses', () => {
+  const d = conCuotas();
+  // Otra compra de octubre: 6 cuotas de $100.000 desde noviembre (ya se pagó la de noviembre)
+  d.movimientos.push(mov('gasto', '2026-10-10', 600000, { categoriaId: 'salidas', cuentaId: 'visa', cuotas: 6, primerMes: '2026-11' }));
+  const r = cuotasPorPagar(d, HOY, 6);
+  igual(r.compras.map((c) => [c.movimiento.monto, c.pagadas, c.restantes, c.pendiente, c.proximoMes, c.ultimoMes]), [
+    [300000, 0, 3, 300000, '2027-01', '2027-03'],
+    [600000, 1, 5, 500000, '2026-12', '2027-04'],
+  ]);
+  igual(r.total, 800000);
+  igual(r.porMes.map((x) => x.monto), [100000, 200000, 200000, 200000, 100000, 0]);
+  igual(cuotasPorPagar(d, '2027-05-01').compras.length, 0);   // todo pagado
+});
+prueba('El CSV muestra el total de la compra, sus cuotas, el valor de cada una y el mes de la primera', () => {
+  const d = conCuotas();
+  igual(movimientosACSV(d).split('\r\n')[1], '2026-12-08;Gasto;Supermercado;;300000;Visa ····1234;Crédito;Banco Uno;3;100000;2027-01');
 });
 
 // ---------- Mostrar resultados ----------

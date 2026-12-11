@@ -5,7 +5,8 @@
 import { obtener, guardar } from '../datos.js';
 import { agregarMovimiento, describirMovimiento } from '../movimientos.js';
 import { avisar, redibujar } from '../ui.js';
-import { pesos, hoy } from '../util.js';
+import { pesos, hoy, nombreMes } from '../util.js';
+import { valorCuota } from '../cuotas.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
 import { ofrecerCubrir } from './cubrir.js';
 
@@ -35,7 +36,9 @@ export function alMostrarAgregar(pantalla) {
       const { tipo, nombre } = describirMovimiento(datos, movimiento);
       const textos = {
         ingreso: `Ingreso guardado: ${pesos(movimiento.monto)} de ${nombre}.`,
-        gasto: `Gasto guardado: ${pesos(movimiento.monto)} en ${nombre}.`,
+        gasto: movimiento.cuotas
+          ? `Compra guardada: ${movimiento.cuotas} cuotas de ${pesos(valorCuota(movimiento, movimiento.cuotas))} en ${nombre}, desde ${nombreMes(movimiento.primerMes)}.`
+          : `Gasto guardado: ${pesos(movimiento.monto)} en ${nombre}.`,
         traspaso: `${tipo} guardado: ${pesos(movimiento.monto)}, ${nombre}.`,
       };
       avisar(textos[movimiento.tipo]);

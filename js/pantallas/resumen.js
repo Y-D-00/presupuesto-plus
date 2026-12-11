@@ -6,7 +6,7 @@
 
 import { obtener, guardar } from '../datos.js';
 import { resumenDelMes, ahorroConfirmado, vistaAnual, gastoPorAsignacion, planVsReal } from '../calculos.js';
-import { agregarMovimiento } from '../movimientos.js';
+import { agregarMovimiento, describirMovimiento } from '../movimientos.js';
 import { estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar } from '../ui.js';
 import {
   pesos, pesosCorto, hoy, mesDe, nombreMes, nombreMesCorto, sumarMeses, escapar,
@@ -14,6 +14,7 @@ import {
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
 import { TIPOS_CUENTA, gastoPorCuenta, resumenCuentas, nombreCuenta } from '../cuentas.js';
 import { ofrecerCubrir } from './cubrir.js';
+import { cuotasPorPagar } from '../cuotas.js';
 
 // 'mes', 'anio' o 'cuentas'
 let vista = 'mes';
@@ -51,6 +52,38 @@ function filaCuentaDisponible(f) {
     </li>`;
 }
 
+/** Compras en cuotas que aún tienen cuotas por pagar, y cuánto suman los próximos meses. */
+function tarjetaCuotas(datos) {
+  const c = cuotasPorPagar(datos, hoy(), 6);
+  if (!c.compras.length) return '';
+  const mayor = Math.max(...c.porMes.map((x) => x.monto), 1);
+  return `
+    <section class="tarjeta">
+      <div class="fila"><h2>Cuotas por pagar</h2><strong>${pesos(c.total)}</strong></div>
+      <p class="nota sin-margen">Lo que falta pagar de tus compras en cuotas, contando la cuota de este mes.</p>
+      <ul class="lista cuentas-disponible">
+        ${c.compras.map((x) => {
+          const m = x.movimiento;
+          const cuenta = datos.cuentas.find((k) => k.id === m.cuentaId);
+          return `
+          <li>
+            <span><strong>${escapar(describirMovimiento(datos, m).nombre)}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</strong>
+              <small>Quedan ${x.restantes} de ${m.cuotas} cuotas de ${pesos(x.valorCuota)} · hasta ${nombreMes(x.ultimoMes)}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}</small></span>
+            <span class="monto-fila">${pesos(x.pendiente)}</span>
+          </li>`;
+        }).join('')}
+      </ul>
+      <div class="subtitulo">Cuotas de los próximos meses</div>
+      <ul class="lista grafico-asignaciones">
+        ${c.porMes.map((x) => `
+          <li role="img" aria-label="${nombreMes(x.mes)}: ${pesos(x.monto)}">
+            <div class="fila"><span>${nombreMes(x.mes)}</span><span><strong>${pesos(x.monto)}</strong></span></div>
+            <div class="barra-asignacion"><span style="width:${x.monto ? Math.max(2, Math.round((x.monto / mayor) * 100)) : 0}%"></span></div>
+          </li>`).join('')}
+      </ul>
+    </section>`;
+}
+
 function dibujarCuentas() {
   const datos = obtener();
   const r = resumenCuentas(datos, hoy());
@@ -85,6 +118,7 @@ function dibujarCuentas() {
         ${tienePlata && tieneCupo ? `<p class="nota">Además, ${pesos(b.cupoDisponible)} de cupo disponible en tarjetas.</p>` : ''}
       </section>`;
     }).join('')}
+    ${tarjetaCuotas(datos)}
     ${r.sinSaldo.length ? `
       <p class="nota">${r.sinSaldo.length === 1 ? 'Una cuenta no tiene' : `${r.sinSaldo.length} cuentas no tienen`} saldo anotado y no se suma.
         Anótalo en <a href="#ajustes">Ajustes › Cuentas y tarjetas</a>.</p>` : ''}

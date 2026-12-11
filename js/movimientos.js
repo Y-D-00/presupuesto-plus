@@ -12,7 +12,7 @@ import { nombreCuenta } from './cuentas.js';
 
 /** Revisa y ordena los campos de un movimiento. Lanza un error con explicación si falta algo. */
 export function limpiarMovimiento({
-  tipo, fecha, monto, detalle, categoriaId, fijoId, ingresoId, cuentaId, desdeId, haciaId,
+  tipo, fecha, monto, detalle, categoriaId, fijoId, ingresoId, cuentaId, desdeId, haciaId, cuotas, primerMes,
 }) {
   if (!['gasto', 'ingreso', 'traspaso'].includes(tipo)) throw new Error('Elige si es gasto, ingreso o traspaso.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || '')) throw new Error('Elige una fecha.');
@@ -36,6 +36,16 @@ export function limpiarMovimiento({
     throw new Error('Elige una categoría o un gasto fijo.');
   }
   if (cuentaId) resultado.cuentaId = cuentaId;
+  const numeroCuotas = Number(cuotas) || 1;
+  if (numeroCuotas > 1) {
+    if (tipo !== 'gasto' || !resultado.categoriaId) throw new Error('Las cuotas son solo para compras de una categoría (no para gastos fijos).');
+    if (!Number.isInteger(numeroCuotas) || numeroCuotas > 60) throw new Error('El número de cuotas debe ser un número entero entre 1 y 60.');
+    if (!/^\d{4}-\d{2}$/.test(primerMes || '')) throw new Error('Elige el mes de la primera cuota.');
+    if (primerMes < mesDe(fecha)) throw new Error('La primera cuota no puede ser antes del mes de la compra.');
+    if (numeroCuotas > resultado.monto) throw new Error('El monto es muy pequeño para tantas cuotas.');
+    resultado.cuotas = numeroCuotas;
+    resultado.primerMes = primerMes;
+  }
   return resultado;
 }
 

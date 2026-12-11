@@ -9,6 +9,8 @@ import {
 import { estado, selectorMes, avisar, abrirHoja, errorHoja, redibujar } from '../ui.js';
 import { pesos, nombreMes, escapar, fechaCorta } from '../util.js';
 import { nombreCuenta } from '../cuentas.js';
+import { gastosDelMes, valorCuota } from '../cuotas.js';
+import { totalesDelMes } from '../calculos.js';
 import { formularioMovimiento, conectarFormulario, leerFormularioMovimiento } from './formulario-movimiento.js';
 import { ofrecerCubrir } from './cubrir.js';
 
@@ -29,10 +31,11 @@ function nombreDia(fecha) {
 export function dibujarMovimientos() {
   const datos = obtener();
   const lista = movimientosDelMes(datos, estado.mes);
-  const ingresos = lista.filter((m) => m.tipo === 'ingreso').reduce((s, m) => s + m.monto, 0);
-  const gastos = lista.filter((m) => m.tipo === 'gasto').reduce((s, m) => s + m.monto, 0);
+  // Los totales cuentan las cuotas de este mes (no el total de las compras en cuotas)
+  const { ingresos, gastos } = totalesDelMes(datos, estado.mes);
+  const cuotasDelMes = gastosDelMes(datos, estado.mes).filter((g) => g.cuota);
 
-  if (!lista.length) {
+  if (!lista.length && !cuotasDelMes.length) {
     return `${selectorMes()}
       <section class="tarjeta vacio">
         <div class="dibujo" aria-hidden="true">${datos.tema === 'pastel' ? '🌷' : '🧾'}</div>
@@ -56,6 +59,26 @@ export function dibujarMovimientos() {
       <div class="durazno"><span class="suave">Ingresos</span><strong>${pesos(ingresos)}</strong></div>
       <div class="lila"><span class="suave">Gastos</span><strong>${pesos(gastos)}</strong></div>
     </section>
+    ${cuotasDelMes.length ? `
+      <h3 class="dia">Cuotas de este mes</h3>
+      <section class="tarjeta lista-movimientos">
+        <ul class="lista">
+          ${cuotasDelMes.map((g) => {
+            const cuenta = datos.cuentas.find((c) => c.id === g.cuentaId);
+            return `
+            <li>
+              <button type="button" class="fila-boton" data-accion="editar-movimiento" data-id="${g.id}">
+                <span class="icono-tipo verde numero" aria-hidden="true">${g.cuota}/${g.cuotas}</span>
+                <span>
+                  <strong>${escapar(describirMovimiento(datos, g).nombre)}</strong>
+                  <small>Cuota ${g.cuota} de ${g.cuotas}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''} · compra del ${fechaCorta(g.fecha)}${g.detalle ? ` · ${escapar(g.detalle)}` : ''}</small>
+                </span>
+                <span class="monto-fila gasto">−${pesos(g.monto)}</span>
+              </button>
+            </li>`;
+          }).join('')}
+        </ul>
+      </section>` : ''}
     ${grupos.map((g) => `
       <h3 class="dia">${nombreDia(g.fecha)}</h3>
       <section class="tarjeta lista-movimientos">
@@ -70,9 +93,10 @@ export function dibujarMovimientos() {
                 <span class="icono-tipo ${color}" aria-hidden="true">${m.tipo === 'traspaso' ? '⇄' : signo}</span>
                 <span>
                   <strong>${escapar(nombre)}</strong>
-                  <small>${tipo}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</small>
+                  <small>${tipo}${cuenta ? ` · ${escapar(nombreCuenta(cuenta))}` : ''}${m.cuotas
+                    ? ` · ${m.cuotas} cuotas de ${pesos(valorCuota(m, m.cuotas))} desde ${nombreMes(m.primerMes)}` : ''}${m.detalle ? ` · ${escapar(m.detalle)}` : ''}</small>
                 </span>
-                <span class="monto-fila ${m.tipo}">${signo}${pesos(m.monto)}</span>
+                <span class="monto-fila ${m.tipo} ${m.cuotas ? 'en-cuotas' : ''}">${signo}${pesos(m.monto)}</span>
               </button>
             </li>`;
           }).join('')}

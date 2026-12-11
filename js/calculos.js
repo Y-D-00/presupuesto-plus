@@ -14,19 +14,17 @@
 // - Plan vs real: lo planeado es lo de Ajustes (ingresos esperados, gastos fijos
 //   y presupuestos de categorías); lo real es lo registrado en Movimientos.
 //   Ahorro planeado = ingresos esperados − (fijos + presupuestos).
+// - Compras en cuotas: en cada mes cuenta la cuota de ese mes, no el total
+//   (ver cuotas.js).
 // ============================================================
 
-import { mesDe, sumarMeses, diasDelMes } from './util.js';
+import { mesDe, sumarMeses, diasDelMes, mesesEntre } from './util.js';
 import { planDelMes } from './plan.js';
+import { gastosDelMes } from './cuotas.js';
+
+export { mesesEntre };
 
 const sumar = (lista, campo = 'monto') => lista.reduce((s, x) => s + (x[campo] || 0), 0);
-
-/** Cantidad de meses entre dos meses: mesesEntre('2026-12', '2027-02') → 2 */
-export function mesesEntre(desde, hasta) {
-  const [a1, m1] = desde.split('-').map(Number);
-  const [a2, m2] = hasta.split('-').map(Number);
-  return (a2 - a1) * 12 + (m2 - m1);
-}
 
 /** Días que quedan del mes, incluido hoy. Mes pasado: 0. Mes futuro: todos. */
 export function diasQueQuedan(mes, hoy) {
@@ -38,9 +36,8 @@ export function diasQueQuedan(mes, hoy) {
 
 /** Ingresos recibidos, gastos y ahorro de un mes. */
 export function totalesDelMes(datos, mes) {
-  const delMes = datos.movimientos.filter((m) => mesDe(m.fecha) === mes);
-  const ingresos = sumar(delMes.filter((m) => m.tipo === 'ingreso'));
-  const gastosLista = delMes.filter((m) => m.tipo === 'gasto');
+  const ingresos = sumar(datos.movimientos.filter((m) => m.tipo === 'ingreso' && mesDe(m.fecha) === mes));
+  const gastosLista = gastosDelMes(datos, mes);
   const gastosFijos = sumar(gastosLista.filter((m) => m.fijoId));
   const gastos = sumar(gastosLista);
   return {
@@ -55,9 +52,9 @@ export function totalesDelMes(datos, mes) {
 /** Presupuestado, gastado y restante de cada categoría del mes. */
 export function categoriasDelMes(datos, mes) {
   const plan = planDelMes(datos, mes);
+  const gastos = gastosDelMes(datos, mes);
   return plan.categorias.map((c) => {
-    const gastado = sumar(datos.movimientos.filter((m) => m.tipo === 'gasto'
-      && m.categoriaId === c.id && mesDe(m.fecha) === mes));
+    const gastado = sumar(gastos.filter((m) => m.categoriaId === c.id));
     const restante = c.monto - gastado;
     return {
       id: c.id,
@@ -89,8 +86,7 @@ export function estadoFijos(datos, mes, hoy) {
   const mesHoy = mesDe(hoy);
   const diaHoy = Number(hoy.slice(8, 10));
   return planDelMes(datos, mes).fijos.map((f) => {
-    const pagos = datos.movimientos.filter((m) => m.tipo === 'gasto'
-      && m.fijoId === f.id && mesDe(m.fecha) === mes);
+    const pagos = gastosDelMes(datos, mes).filter((m) => m.fijoId === f.id);
     const diaPago = Math.min(f.dia, diasDelMes(mes)); // ej: día 31 en febrero = último día
     let estado;
     if (pagos.length) estado = 'pagado';
@@ -119,8 +115,7 @@ export function resumenDelMes(datos, mes, hoy) {
   const categorias = categoriasDelMes(datos, mes);
   const idsCategorias = new Set(categorias.map((c) => c.id));
   // Gastos de categorías que ya no existen ese mes (siguen contando en el ahorro)
-  const otrosGastos = sumar(datos.movimientos.filter((m) => m.tipo === 'gasto' && !m.fijoId
-    && mesDe(m.fecha) === mes && !idsCategorias.has(m.categoriaId)));
+  const otrosGastos = sumar(gastosDelMes(datos, mes).filter((m) => !m.fijoId && !idsCategorias.has(m.categoriaId)));
   const mesHoy = mesDe(hoy);
 
   return {

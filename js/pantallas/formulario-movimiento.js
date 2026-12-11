@@ -9,6 +9,7 @@ import { hoy, mesDe, leerMonto, escapar, nombreMes, pesos } from '../util.js';
 import {
   TIPOS_CUENTA, ORDEN_TIPOS, cuentasActivas, nombreCuenta, ultimaCuentaUsada, estadoCuenta,
 } from '../cuentas.js';
+import { primerMesCuota, valorCuota } from '../cuotas.js';
 
 function chip(valor, texto, color, elegido, monto) {
   return `
@@ -103,7 +104,8 @@ function opcionesCuenta(elegida, permitirSin, campo = 'cuenta') {
   }
   const botonCuenta = (c) => `
     <label class="chip gris chip-cuenta">
-      <input type="radio" name="${campo}" value="${c.id}" ${c.id === elegida ? 'checked' : ''}>
+      <input type="radio" name="${campo}" value="${c.id}" ${c.id === elegida ? 'checked' : ''}
+             data-tipo-cuenta="${c.tipo}" data-corte="${c.diaCorte || ''}" data-pago="${c.diaPago || ''}">
       <span>${escapar(nombreCuenta(c))}<small>${detalleChip(datos, c)}</small></span>
     </label>`;
   // Una cuenta archivada se muestra solo si este movimiento ya la usa
@@ -142,6 +144,53 @@ function camposTraspaso(m) {
       Para pagar la tarjeta de crédito, elige tu cuenta y luego la tarjeta.</p>`;
 }
 
+/** Campos de cuotas (solo se muestran en gastos de una categoría pagados con tarjeta de crédito). */
+function camposCuotas(m) {
+  const cuotas = m.cuotas || 1;
+  return `
+    <div class="campo-cuotas" hidden>
+      <div class="dos-columnas">
+        <div class="campo">
+          <label for="campo-cuotas">Cuotas</label>
+          <input id="campo-cuotas" name="cuotas" type="number" inputmode="numeric" min="1" max="60" value="${cuotas}">
+        </div>
+        <div class="campo solo-cuotas" ${cuotas > 1 ? '' : 'hidden'}>
+          <label for="campo-primer-mes">Primera cuota</label>
+          <input id="campo-primer-mes" name="primerMes" type="month" value="${m.primerMes || ''}" ${m.primerMes ? 'data-tocado="true"' : ''}>
+        </div>
+      </div>
+      <p class="suave chica texto-cuotas"></p>
+    </div>`;
+}
+
+/**
+ * Muestra u oculta las cuotas según el tipo, la cuenta (de crédito) y la categoría, propone
+ * el mes de la primera cuota con la fecha de corte y explica cuánto será cada cuota.
+ */
+function actualizarCuotas(form) {
+  const caja = form.querySelector('.campo-cuotas');
+  if (!caja) return;
+  const tipo = form.querySelector('[name=tipo]:checked').value;
+  const cuenta = form.querySelector('[name=cuenta]:checked');
+  const destino = form.querySelector('[name=destino]:checked')?.value || '';
+  const visible = tipo === 'gasto' && cuenta?.dataset.tipoCuenta === 'credito' && !destino.startsWith('f:');
+  caja.hidden = !visible;
+  const n = Math.round(Number(form.cuotas.value)) || 1;
+  const conCuotas = visible && n > 1;
+  form.querySelector('.solo-cuotas').hidden = !conCuotas;
+  const texto = caja.querySelector('.texto-cuotas');
+  if (!visible) return;
+  if (!conCuotas) { texto.textContent = 'Deja 1 si la compra es sin cuotas.'; return; }
+  const mes = form.primerMes;
+  if (!mes.dataset.tocado && cuenta.dataset.corte) {
+    mes.value = primerMesCuota(form.fecha.value || hoy(), Number(cuenta.dataset.corte), Number(cuenta.dataset.pago));
+  }
+  const monto = leerMonto(form.monto.value);
+  texto.textContent = monto >= n
+    ? `${n} cuotas de ${pesos(valorCuota({ monto, cuotas: n }, n))}${mes.value ? `, la primera en ${nombreMes(mes.value)}` : ''}. En Monto va el total que pagarás, con intereses.`
+    : 'En Monto escribe el total que pagarás, con intereses.';
+}
+
 /** HTML del formulario. `m` es el movimiento a editar (o datos iniciales). */
 export function formularioMovimiento(m = {}) {
   const tipo = m.tipo || 'gasto';
@@ -167,6 +216,7 @@ export function formularioMovimiento(m = {}) {
         <label>${textoCuenta(tipoBase)}</label>
         <div class="opciones-cuenta">${opcionesCuenta(cuenta, permitirSin)}</div>
       </div>
+      ${camposCuotas(m)}
     </div>
     <div class="solo-traspaso" ${traspaso ? '' : 'hidden'}>${camposTraspaso(m)}</div>
     <div class="campo">
@@ -182,7 +232,11 @@ export function formularioMovimiento(m = {}) {
 /** Hace que el formulario reaccione: cambiar tipo o fecha actualiza las opciones, y elegir un gasto fijo o ingreso propone su monto. */
 export function conectarFormulario(form) {
   const borrarError = () => { const caja = form.querySelector('.hoja-error'); if (caja) caja.textContent = ''; };
-  form.addEventListener('input', borrarError);
+  form.addEventListener('input', (evento) => {
+    borrarError();
+    if (evento.target.name === 'primerMes') evento.target.dataset.tocado = 'true';
+    actualizarCuotas(form);
+  });
   form.addEventListener('change', (evento) => {
     borrarError();
     const campo = evento.target;
@@ -215,6 +269,9 @@ export function conectarFormulario(form) {
       if (propuesto > 0) form.monto.value = propuesto.toLocaleString('es-CL');
     }
   });
+  // Después de cada cambio se revisan las cuotas (va al final, cuando ya se redibujaron las opciones)
+  form.addEventListener('change', () => actualizarCuotas(form));
+  actualizarCuotas(form);
 }
 
 /** Lee el formulario y devuelve los campos del movimiento. */
@@ -246,6 +303,11 @@ export function leerFormularioMovimiento(form) {
     campos.fijoId = destino.slice(2);
   } else if (destino.startsWith('c:')) {
     campos.categoriaId = destino.slice(2);
+  }
+  const cuotas = form.querySelector('.campo-cuotas');
+  if (cuotas && !cuotas.hidden && Number(form.cuotas.value) > 1) {
+    campos.cuotas = Number(form.cuotas.value);
+    campos.primerMes = form.primerMes.value;
   }
   return campos;
 }
